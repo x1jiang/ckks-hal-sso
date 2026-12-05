@@ -295,8 +295,9 @@ def test_oidc_discovery_jwks_pkce_dpop_and_userinfo():
     assert "ES256" in dj["dpop_signing_alg_values_supported"]
 
     jwks = client.get("/oauth2/jwks.json").json()
-    assert len(jwks["keys"]) == 1
-    idp_pub = jwk_to_ec_public_key(jwks["keys"][0])
+    assert len(jwks["keys"]) == 2
+    assert {k.get("alg", "ES256") for k in jwks["keys"]} == {"ES256", "ML-DSA-65"}
+    idp_pub = jwk_to_ec_public_key(next(k for k in jwks["keys"] if k.get("kty") == "EC"))
 
     # 2. Interactive GET /oauth2/authorize HTML page renders cleanly
     r_html = client.get(
@@ -755,3 +756,258 @@ def test_weighted_signal_single_change_policy_and_epcs_tier():
         },
     ).json()
     assert r_key["outcome"] == "REJECTED_HIGH_RISK"
+
+
+def test_mldsa65_fips204_end_to_end_sso_oidc_and_wire_split():
+    """Verify NIST FIPS 204 ML-DSA-65 post-quantum outer signatures across /api/sso/login, OIDC PKCE+DPoP+SD-JWT, and wire-split."""
+    import hashlib
+    import secrets
+    import sys
+    import time
+    from pathlib import Path
+
+    from cryptography.hazmat.primitives.asymmetric import mldsa
+    from sso_protocol import b64url_encode, jwk_to_mldsa_public_key, mldsa_public_key_to_jwk, sign_jwt, verify_jwt
+
+    # 1. Integrated /api/sso/login with ML-DSA-65
+    r_pq = client.post(
+        "/api/sso/login",
+        json={
+            "user_id": "dr.chen",
+            "rp_id": "ehr.healthcenter.example",
+            "probe_scenario": "normal_shift",
+            "circuit_mode": "squared_diff",
+            "threshold": 0.15,
+            "signature_alg": "ML-DSA-65",
+        },
+    )
+    assert r_pq.status_code == 200
+    pqj = r_pq.json()
+    assert pqj["outcome"] == "SSO_AUTHENTICATED"
+    assert pqj["sso"]["signature_alg"] == "ML-DSA-65"
+    assert pqj["sso"]["signature_pq_safe"] is True
+    assert pqj["sso"]["token_sizes_bytes"]["dpop_proof"] > 6000
+    assert pqj["sd_jwt"]["signature_alg"] == "ML-DSA-65"
+
+    # Forged ML-DSA-65 DPoP key must be rejected at Step 2 before OpenFHE runs
+    r_forged = client.post(
+        "/api/sso/login",
+        json={
+            "user_id": "dr.chen",
+            "rp_id": "ehr.healthcenter.example",
+            "probe_scenario": "normal_shift",
+            "tamper_mode": "forged_dpop",
+            "signature_alg": "ML-DSA-65",
+        },
+    ).json()
+    assert r_forged["outcome"] == "BLOCKED_AT_DPOP_GATE"
+    assert r_forged["crypto"] is None
+
+    # 2. Direct OIDC PKCE + ML-DSA-65 DPoP + ML-DSA-65 id_token + /oauth2/userinfo
+    jwks = client.get("/oauth2/jwks.json").json()
+    pq_jwk_idp = next(k for k in jwks["keys"] if k.get("alg") == "ML-DSA-65")
+    idp_pq_pub = jwk_to_mldsa_public_key(pq_jwk_idp)
+
+    code_verifier = b64url_encode(secrets.token_bytes(32))
+    code_challenge = b64url_encode(hashlib.sha256(code_verifier.encode("ascii")).digest())
+    auth = client.post(
+        "/oauth2/authorize",
+        json={
+            "client_id": "redcap-enclave",
+            "redirect_uri": "http://127.0.0.1:8787/callback",
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+            "nonce": "nonce_pq_204",
+            "user_id": "dr.chen",
+            "probe_scenario": "normal_shift",
+            "signature_alg": "ML-DSA-65",
+        },
+    ).json()
+    assert auth["ok"] is True
+
+    dpop_pq_priv = mldsa.MLDSA65PrivateKey.generate()
+    dpop_pq_jwk = mldsa_public_key_to_jwk(dpop_pq_priv.public_key())
+    dpop_tok_jwt = sign_jwt(
+        {"alg": "ML-DSA-65", "typ": "dpop+jwt", "jwk": dpop_pq_jwk},
+        {"jti": secrets.token_hex(12), "htm": "POST", "htu": "http://testserver/oauth2/token", "iat": int(time.time())},
+        dpop_pq_priv,
+    )
+    tok = client.post(
+        "/oauth2/token",
+        headers={"DPoP": dpop_tok_jwt},
+        json={
+            "grant_type": "authorization_code",
+            "code": auth["code"],
+            "redirect_uri": "http://127.0.0.1:8787/callback",
+            "client_id": "redcap-enclave",
+            "code_verifier": code_verifier,
+        },
+    )
+    assert tok.status_code == 200
+    tj = tok.json()
+    assert tj["ckks_hal_telemetry"]["signature_alg"] == "ML-DSA-65"
+    ok_id, id_hdr, id_claims, msg = verify_jwt(tj["id_token"], idp_pq_pub)
+    assert ok_id, msg
+    assert id_hdr["alg"] == "ML-DSA-65"
+    assert id_claims["nonce"] == "nonce_pq_204"
+
+    # /oauth2/userinfo with ML-DSA-65 DPoP proof
+    ath = b64url_encode(hashlib.sha256(tj["access_token"].encode("ascii")).digest())
+    ui_dpop = sign_jwt(
+        {"alg": "ML-DSA-65", "typ": "dpop+jwt", "jwk": dpop_pq_jwk},
+        {
+            "jti": secrets.token_hex(12),
+            "htm": "GET",
+            "htu": "http://testserver/oauth2/userinfo",
+            "ath": ath,
+            "iat": int(time.time()),
+        },
+        dpop_pq_priv,
+    )
+    ui = client.get("/oauth2/userinfo", headers={"Authorization": f"DPoP {tj['access_token']}", "DPoP": ui_dpop})
+    assert ui.status_code == 200
+    assert ui.json()["clinical_risk_cleared"] is True
+
+    # 3. Full Wire-Split WorkstationAgent login using ML-DSA-65 + binary CKWB
+    repo_root = Path(__file__).resolve().parent.parent
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    from app import orchestrator
+    from client_agent.agent import DEFAULT_NORMAL_BASELINE, DEFAULT_NORMAL_PROBE, WorkstationAgent
+
+    agent = WorkstationAgent(engine=orchestrator.engine, init_engine=False)
+    agent.enroll(user_id="pq.clinician", baseline_signals=DEFAULT_NORMAL_BASELINE, cloud_client=client, wire_format="binary")
+    ws_pq = agent.run_wire_split_oidc_login(
+        user_id="pq.clinician",
+        rp_id="ehr.healthcenter.example",
+        client_id="entra-eam-pilot",
+        redirect_uri="http://127.0.0.1:8787/callback",
+        probe_signals=DEFAULT_NORMAL_PROBE,
+        cloud_client=client,
+        idp_client=client,
+        signature_alg="ML-DSA-65",
+        wire_format="binary",
+    )
+    assert ws_pq["signature_alg"] == "ML-DSA-65"
+    assert ws_pq["signature_pq_safe"] is True
+    assert ws_pq["id_token_jwks_verified"] is True
+    assert ws_pq["workstation_verify"]["hal_verified"] is True
+    assert ws_pq["wire_bytes"]["wire_savings_pct"] >= 24.0
+
+
+def test_binary_ckwb_wire_split_savings_and_malformed_rejection():
+    """Verify binary CKWB v1 framing cuts wire bytes by ~25% vs JSON Base64 and rejects malformed frames fail-closed."""
+    import sys
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parent.parent
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    from app import orchestrator
+    from client_agent.agent import DEFAULT_NORMAL_BASELINE, DEFAULT_NORMAL_PROBE, WorkstationAgent
+
+    # Malformed binary frames must return 400
+    bad_enr = client.post(
+        "/api/cloud/enroll-bin",
+        content=b"NOT_CKWB_MAGIC_0000000",
+        headers={"Content-Type": "application/octet-stream", "X-Ckks-User-Id": "bad.user"},
+    )
+    assert bad_enr.status_code == 400
+    bad_eval = client.post(
+        "/api/cloud/eval-bin",
+        content=b"CKWB\x01\x00\x00\x00\x00\x10\x00\x00\x00\x10short",
+        headers={"Content-Type": "application/octet-stream", "X-Ckks-User-Id": "bad.user"},
+    )
+    assert bad_eval.status_code == 400
+
+    agent = WorkstationAgent(engine=orchestrator.engine, init_engine=False)
+    agent.enroll(user_id="bin.clinician", baseline_signals=DEFAULT_NORMAL_BASELINE, cloud_client=client, wire_format="binary")
+
+    res_bin = agent.run_wire_split_oidc_login(
+        user_id="bin.clinician",
+        rp_id="redcap.healthcenter.example",
+        client_id="redcap-enclave",
+        redirect_uri="http://127.0.0.1:8787/callback",
+        probe_signals=DEFAULT_NORMAL_PROBE,
+        cloud_client=client,
+        idp_client=client,
+        wire_format="binary",
+    )
+    res_b64 = agent.run_wire_split_oidc_login(
+        user_id="bin.clinician",
+        rp_id="redcap.healthcenter.example",
+        client_id="redcap-enclave",
+        redirect_uri="http://127.0.0.1:8787/callback",
+        probe_signals=DEFAULT_NORMAL_PROBE,
+        cloud_client=client,
+        idp_client=client,
+        wire_format="json_b64",
+    )
+    bin_total = res_bin["wire_bytes"]["transport_total_bytes"]
+    b64_total = res_b64["wire_bytes"]["transport_total_bytes"]
+    assert bin_total < 8_000_000
+    assert b64_total > 10_000_000
+    assert (1.0 - bin_total / b64_total) >= 0.245
+
+
+def test_workstation_keystore_aes256gcm_seal_reload_and_tamper_defense(tmp_path):
+    """Verify WorkstationKeyStore seals ES256 + ML-DSA-65 keys under AES-256-GCM (0600) with zero raw secret leakage."""
+    import json
+    import os
+    import sys
+    from pathlib import Path
+
+    import pytest
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives import serialization
+
+    repo_root = Path(__file__).resolve().parent.parent
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    from client_agent.keystore import WorkstationKeyStore
+    from sso_protocol import ec_public_key_to_jwk, mldsa_public_key_to_jwk
+
+    vault = tmp_path / "vault"
+    ks1 = WorkstationKeyStore(vault_dir=vault, account="test-ws", prefer_os_keychain=False)
+    es1, pq1, meta1 = ks1.load_or_create_signing_keys()
+    assert meta1["loaded_from_sealed_vault"] is False
+    assert meta1["envelope_cipher"] == "AES-256-GCM"
+
+    env_path = Path(meta1["envelope_path"])
+    assert env_path.is_file()
+    assert (os.stat(env_path).st_mode & 0o777) == 0o600
+
+    # Raw private scalar and ML-DSA-65 seed MUST NEVER appear in the sealed envelope JSON
+    raw_env_text = env_path.read_text(encoding="utf-8")
+    es_hex = es1.private_numbers().private_value.to_bytes(32, "big").hex()
+    pq_hex = pq1.private_bytes(
+        serialization.Encoding.Raw,
+        serialization.PrivateFormat.Raw,
+        serialization.NoEncryption(),
+    ).hex()
+    assert es_hex not in raw_env_text
+    assert pq_hex not in raw_env_text
+
+    # Reload in a fresh WorkstationKeyStore instance -> must recover identical ES256 and ML-DSA-65 public keys
+    ks2 = WorkstationKeyStore(vault_dir=vault, account="test-ws", prefer_os_keychain=False)
+    es2, pq2, meta2 = ks2.load_or_create_signing_keys()
+    assert meta2["loaded_from_sealed_vault"] is True
+    assert ec_public_key_to_jwk(es1.public_key()) == ec_public_key_to_jwk(es2.public_key())
+    assert mldsa_public_key_to_jwk(pq1.public_key()) == mldsa_public_key_to_jwk(pq2.public_key())
+
+    # Tampering with account AAD or ciphertext must fail AES-256-GCM authentication closed
+    ks_wrong_aad = WorkstationKeyStore(vault_dir=vault, account="different-account", prefer_os_keychain=False)
+    ks_wrong_aad.envelope_path = env_path
+    ks_wrong_aad._fallback_kek_path = ks1._fallback_kek_path
+    with pytest.raises(InvalidTag):
+        ks_wrong_aad.load_or_create_signing_keys()
+
+    env_doc = json.loads(raw_env_text)
+    ct_bytes = bytearray(bytes.fromhex(
+        __import__("base64").b64decode(env_doc["ciphertext_b64"]).hex()
+    ))
+    ct_bytes[0] ^= 0x01
+    env_doc["ciphertext_b64"] = __import__("base64").b64encode(bytes(ct_bytes)).decode("ascii")
+    env_path.write_text(json.dumps(env_doc), encoding="utf-8")
+    with pytest.raises(InvalidTag):
+        ks2.load_or_create_signing_keys()

@@ -39,6 +39,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from sso_protocol import (
     IDP_ISSUER,
+    SUPPORTED_SIG_ALGS,
     CkksHalSsoOrchestrator,
     _P256_A,
     _P256_B,
@@ -48,9 +49,15 @@ from sso_protocol import (
     ec_public_key_to_jwk,
     jwk_thumbprint,
     jwk_to_ec_public_key,
+    jwk_to_public_key,
+    mldsa_public_key_to_jwk,
     p256_compress,
+    pack_ckwb_frame,
     sign_es256_jwt,
+    sign_jwt,
+    unpack_ckwb_frame,
     verify_es256_jwt,
+    verify_jwt,
 )
 
 logger = logging.getLogger("ckks_hal_sso.oidc")
@@ -168,8 +175,9 @@ class OidcAuthorizeRequest(BaseModel):
         "forged_dpop",
     ] = "none"
     threshold: float = 0.15
+    signature_alg: Literal["ES256", "ML-DSA-65"] = "ES256"
     enforcement_mode: Literal["enforce", "shadow"] | None = None
-    # Optional Phase B signed workstation attestation JWT (typ="ckks-hal-attest+jwt", ES256 DPoP-key bound)
+    # Optional Phase B signed workstation attestation JWT (typ="ckks-hal-attest+jwt", ES256 or ML-DSA-65 DPoP-key bound)
     agent_attestation_jwt: str | None = None
     uppresso_pid_rp: str | None = None
     uppresso_sub_blind: str | None = None
@@ -286,11 +294,13 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
             "uppresso_blind_eval_endpoint": f"{iss}/oauth2/uppresso/blind-eval",
             "cloud_enroll_endpoint": f"{iss}/api/cloud/enroll",
             "cloud_eval_endpoint": f"{iss}/api/cloud/eval",
+            "cloud_enroll_binary_endpoint": f"{iss}/api/cloud/enroll-bin",
+            "cloud_eval_binary_endpoint": f"{iss}/api/cloud/eval-bin",
             "response_types_supported": ["code"],
             "grant_types_supported": ["authorization_code"],
             "subject_types_supported": ["pairwise"],
-            "id_token_signing_alg_values_supported": ["ES256"],
-            "dpop_signing_alg_values_supported": ["ES256"],
+            "id_token_signing_alg_values_supported": list(SUPPORTED_SIG_ALGS),
+            "dpop_signing_alg_values_supported": list(SUPPORTED_SIG_ALGS),
             "code_challenge_methods_supported": ["S256"],
             "scopes_supported": [
                 "openid",
@@ -330,10 +340,12 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
 
     @router.get("/oauth2/jwks.json", tags=["OIDC Federation"])
     def oauth2_jwks() -> dict[str, Any]:
-        jwk = ec_public_key_to_jwk(orchestrator.idp_pub, kid=orchestrator.idp_kid)
-        jwk["use"] = "sig"
-        jwk["alg"] = "ES256"
-        return {"keys": [jwk]}
+        es_jwk = ec_public_key_to_jwk(orchestrator.idp_pub, kid=orchestrator.idp_kid)
+        es_jwk["use"] = "sig"
+        es_jwk["alg"] = "ES256"
+        pq_jwk = mldsa_public_key_to_jwk(orchestrator.idp_mldsa_pub, kid=orchestrator.idp_pq_kid)
+        pq_jwk["use"] = "sig"
+        return {"keys": [es_jwk, pq_jwk]}
 
     @router.get("/api/oidc/config", tags=["OIDC Federation"])
     def get_oidc_config() -> dict[str, Any]:
@@ -488,6 +500,8 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
             )
         effective_mode = req.enforcement_mode or server_mode
 
+        alg_used, kid_used, idp_priv_used = orchestrator.idp_signing_material(req.signature_alg)
+
         # Support either Phase B signed workstation attestation JWT OR integrated single-host evaluation
         required_dpop_jkt: str | None = None
         if req.agent_attestation_jwt is not None:
@@ -497,10 +511,10 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
             try:
                 att_hdr = json.loads(b64url_decode(parts[0]))
                 att_jwk = att_hdr.get("jwk")
-                att_pub = jwk_to_ec_public_key(att_jwk)
+                att_pub = jwk_to_public_key(att_jwk)
             except Exception as exc:
                 raise HTTPException(status_code=401, detail=f"Invalid workstation attestation JWK: {exc}") from exc
-            ok_att, _, att_pl, att_msg = verify_es256_jwt(
+            ok_att, _, att_pl, att_msg = verify_jwt(
                 req.agent_attestation_jwt, att_pub, expected_typ="ckks-hal-attest+jwt"
             )
             if not ok_att:
@@ -550,10 +564,10 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
                     "_sd_alg": "sha-256",
                     "_sd": [sd_digest],
                 }
-                sd_jwt = sign_es256_jwt(
-                    {"alg": "ES256", "typ": "vc+sd-jwt", "kid": orchestrator.idp_kid},
+                sd_jwt = sign_jwt(
+                    {"alg": alg_used, "typ": "vc+sd-jwt", "kid": kid_used},
                     sd_payload,
-                    orchestrator.idp_priv,
+                    idp_priv_used,
                 ) + f"~{disclosure_b64}~"
             else:
                 sd_jwt = ""
@@ -568,6 +582,7 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
                 circuit_mode=req.circuit_mode,
                 tamper_mode=req.tamper_mode,
                 threshold=req.threshold,
+                signature_alg=req.signature_alg,
             )
             crypto = res.get("crypto") or {}
             sso = res.get("sso") or {}
@@ -645,6 +660,7 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
                 "wire_split": wire_split_used,
                 "crypto_total_ms": round(crypto_total_ms, 2),
                 "sd_jwt": sd_jwt,
+                "signature_alg": alg_used,
                 "uppresso_pid_rp": req.uppresso_pid_rp,
                 "required_dpop_jkt": required_dpop_jkt,
                 "expires_at": now_ts + 180,
@@ -752,10 +768,10 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
                 try:
                     hdr = json.loads(b64url_decode(parts[0]))
                     pub_jwk = hdr.get("jwk")
-                    pub_key = jwk_to_ec_public_key(pub_jwk)
+                    pub_key = jwk_to_public_key(pub_jwk)
                 except Exception as exc:
                     raise HTTPException(status_code=401, detail=f"Invalid DPoP JWK: {exc}") from exc
-                ok_dpop, _, dpop_pl, dpop_msg = verify_es256_jwt(dpop_header, pub_key, expected_typ="dpop+jwt")
+                ok_dpop, _, dpop_pl, dpop_msg = verify_jwt(dpop_header, pub_key, expected_typ="dpop+jwt")
                 if not ok_dpop:
                     raise HTTPException(status_code=401, detail=f"DPoP proof rejected: {dpop_msg}")
                 if dpop_pl.get("htm") != "POST" or not str(dpop_pl.get("htu", "")).endswith("/oauth2/token"):
@@ -795,10 +811,11 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
         if rec.get("uppresso_pid_rp"):
             id_token_payload["uppresso_pid_rp"] = rec["uppresso_pid_rp"]
 
-        id_token = sign_es256_jwt(
-            {"alg": "ES256", "typ": "JWT", "kid": orchestrator.idp_kid},
+        tok_alg, tok_kid, tok_priv = orchestrator.idp_signing_material(rec.get("signature_alg", "ES256"))
+        id_token = sign_jwt(
+            {"alg": tok_alg, "typ": "JWT", "kid": tok_kid},
             id_token_payload,
-            orchestrator.idp_priv,
+            tok_priv,
         )
 
         access_payload: dict[str, Any] = {
@@ -815,10 +832,10 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
         if dpop_jkt:
             access_payload["cnf"] = {"jkt": dpop_jkt}
 
-        access_token = sign_es256_jwt(
-            {"alg": "ES256", "typ": "at+jwt", "kid": orchestrator.idp_kid},
+        access_token = sign_jwt(
+            {"alg": tok_alg, "typ": "at+jwt", "kid": tok_kid},
             access_payload,
-            orchestrator.idp_priv,
+            tok_priv,
         )
 
         with state._lock:
@@ -850,6 +867,7 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
                 "shadow_would_block": rec["shadow_would_block"],
                 "dpop_bound": bool(dpop_jkt),
                 "dpop_jkt": dpop_jkt,
+                "signature_alg": tok_alg,
                 "crypto_total_ms": rec["crypto_total_ms"],
             },
         }
@@ -865,7 +883,7 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
         if len(parts) != 2 or parts[0] not in ("Bearer", "DPoP"):
             raise HTTPException(status_code=401, detail="Expected Bearer or DPoP token")
         scheme, token = parts[0], parts[1].strip()
-        ok, _, payload, msg = verify_es256_jwt(token, orchestrator.idp_pub, expected_typ="at+jwt")
+        ok, _, payload, msg = verify_jwt(token, orchestrator.idp_public_key_map(), expected_typ="at+jwt")
         if not ok:
             raise HTTPException(status_code=401, detail=f"Invalid access token: {msg}")
 
@@ -880,10 +898,10 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
             try:
                 hdr = json.loads(b64url_decode(dpop_parts[0]))
                 pub_jwk = hdr.get("jwk")
-                pub_key = jwk_to_ec_public_key(pub_jwk)
+                pub_key = jwk_to_public_key(pub_jwk)
             except Exception as exc:
                 raise HTTPException(status_code=401, detail=f"Invalid DPoP JWK: {exc}") from exc
-            ok_dpop, _, dpop_pl, dpop_msg = verify_es256_jwt(dpop_header, pub_key, expected_typ="dpop+jwt")
+            ok_dpop, _, dpop_pl, dpop_msg = verify_jwt(dpop_header, pub_key, expected_typ="dpop+jwt")
             if not ok_dpop:
                 raise HTTPException(status_code=401, detail=f"DPoP proof rejected: {dpop_msg}")
             if dpop_pl.get("htm") != "GET" or not str(dpop_pl.get("htu", "")).endswith("/oauth2/userinfo"):
@@ -955,5 +973,77 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
         if not res.get("ok"):
             raise HTTPException(status_code=400, detail=res.get("error", "Cloud blind evaluation failed"))
         return res
+
+    @router.post("/api/cloud/enroll-bin", tags=["Blind Cloud Evaluator (Zero-Key)"])
+    async def cloud_enroll_bin(
+        request: Request,
+        x_user_id: str = Header(..., alias="X-Ckks-User-Id", min_length=1, max_length=64),
+    ) -> dict[str, Any]:
+        """Compact binary CKWB v1 enrollment endpoint (-25% wire bytes vs Base64 JSON)."""
+        raw_frame = await request.body()
+        try:
+            ct_b64, tag_b64, stats = unpack_ckwb_frame(raw_frame)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"Malformed CKWB binary frame: {exc}") from exc
+        with orchestrator._lock:
+            res = orchestrator.engine.cloud_store_enrolled(x_user_id, ct_b64, tag_b64)
+        if not res.get("ok"):
+            raise HTTPException(status_code=400, detail=res.get("error", "Cloud binary enroll failed"))
+        with state._lock:
+            state.cloud_enrolled_users[x_user_id] = {
+                "ct_base_bytes": res["ct_base_bytes"],
+                "tag_base_bytes": res["tag_base_bytes"],
+                "wire_frame_bytes": stats["wire_frame_bytes"],
+                "updated_at": int(time.time()),
+            }
+        res["wire_frame_bytes"] = stats["wire_frame_bytes"]
+        return res
+
+    @router.post("/api/cloud/eval-bin", tags=["Blind Cloud Evaluator (Zero-Key)"])
+    async def cloud_eval_bin(
+        request: Request,
+        x_user_id: str = Header(..., alias="X-Ckks-User-Id", min_length=1, max_length=64),
+        x_circuit_mode: Literal["squared_diff", "dot_product"] = Header(default="squared_diff", alias="X-Ckks-Circuit"),
+        x_tamper_mode: Literal[
+            "none",
+            "bitflip_ciphertext",
+            "bitflip_c0",
+            "bitflip_c1",
+            "bitflip_c2",
+            "forge_score_zero",
+            "replay_session",
+            "tamper_tag",
+        ] = Header(default="none", alias="X-Ckks-Tamper"),
+        x_compress: bool = Header(default=False, alias="X-Ckks-Compress"),
+    ) -> Response:
+        """Compact binary CKWB v1 blind evaluation endpoint (-25% wire bytes vs Base64 JSON)."""
+        raw_frame = await request.body()
+        try:
+            ct_now_b64, tag_now_b64, _ = unpack_ckwb_frame(raw_frame)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"Malformed CKWB binary probe frame: {exc}") from exc
+        with orchestrator._lock:
+            res = orchestrator.engine.cloud_eval_wire(
+                user_id=x_user_id,
+                circuit_mode=x_circuit_mode,
+                tamper_mode=x_tamper_mode,
+                ct_now_b64=ct_now_b64,
+                tag_now_b64=tag_now_b64,
+            )
+        if not res.get("ok"):
+            raise HTTPException(status_code=400, detail=res.get("error", "Cloud binary evaluation failed"))
+        out_frame = pack_ckwb_frame(res["ct_out_b64"], res["tag_out_b64"], compress=x_compress)
+        return Response(
+            content=out_frame,
+            media_type="application/octet-stream",
+            headers={
+                "X-Ckks-Deserialize-Ms": f"{float(res.get('deserialize_ms', 0.0)):.3f}",
+                "X-Ckks-Eval-Ms": f"{float(res.get('server_blind_eval_ms', 0.0)):.3f}",
+                "X-Ckks-Serialize-Ms": f"{float(res.get('serialize_ms', 0.0)):.3f}",
+                "X-Ckks-Tamper-Applied": str(res.get("tamper_mode", "none")),
+                "X-Ckks-Ct-Out-Bytes": str(res.get("ct_out_bytes", 0)),
+                "X-Ckks-Tag-Out-Bytes": str(res.get("tag_out_bytes", 0)),
+            },
+        )
 
     return router, state

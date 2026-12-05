@@ -10,7 +10,7 @@ This guide walks you through testing **CKKS-HAL-SSO** from zero-install live API
 2. [Test 2: One-Command Docker Build & Self-Test](#test-2-one-command-docker-build--self-test)
 3. [Test 3: Plug-and-Play OIDC Provider & Shadow Mode (No Lockout Pilot)](#test-3-plug-and-play-oidc-provider--shadow-mode-no-lockout-pilot)
 4. [Test 4: True 3-Process Zero-Trust Wire Split (Keys Stay on Workstation)](#test-4-true-3-process-zero-trust-wire-split-keys-stay-on-workstation)
-5. [Test 5: Native C++ (`15/15`) & Python (`18/18`) Test Suites](#test-5-native-c-1515--python-1818-test-suites)
+5. [Test 5: Native C++ (`15/15`) & Python (`21/21`) Test Suites](#test-5-native-c-1515--python-2121-test-suites)
 6. [Test 6: Connecting Existing Hospital / Research SSO (Entra ID, Keycloak, REDCap)](#test-6-connecting-existing-hospital--research-sso-entra-id-keycloak-redcap)
 
 ---
@@ -39,7 +39,7 @@ curl -s https://ckkssso.cloud.run/oauth2/jwks.json | python3 -m json.tool
 
 **Expected highlights:**
 - `"security_level": "HEStd_128_quantum"`, `"ring_dimension": 16384`, `"total_log2_q": 110.0` (301 bits below the 411-bit quantum ceiling).
-- Discovery exposes `/oauth2/authorize`, `/oauth2/token`, `/oauth2/userinfo`, `/oauth2/jwks.json`, `/oauth2/uppresso/blind-eval`, `/api/cloud/enroll`, and `/api/cloud/eval`.
+- Discovery exposes `/oauth2/authorize`, `/oauth2/token`, `/oauth2/userinfo`, `/oauth2/jwks.json` (publishing both `ES256` and NIST FIPS 204 `ML-DSA-65` JWKs), `/oauth2/uppresso/blind-eval`, `/api/cloud/enroll`, `/api/cloud/eval`, `/api/cloud/enroll-bin`, and `/api/cloud/eval-bin`.
 
 ### Step 1.3: Run an Honest Login vs. a `c₂` Ciphertext Tamper Attack
 ```bash
@@ -210,12 +210,15 @@ cd webapp && ../.venv/bin/uvicorn app:app --host 127.0.0.1 --port 8080
 # 1. Confirm cloud server holds ZERO secret keys
 curl -s http://127.0.0.1:8081/api/cloud/status | python3 -m json.tool
 
-# 2. Honest wire-split enroll + login (uploads 2.0 MiB ct_now+tag_now, downloads 5.25 MiB ct_out+tag_out)
+# 2. Honest wire-split enroll + login using compact binary CKWB (-25% wire bytes) + NIST FIPS 204 ML-DSA-65 + OS Keychain
 .venv/bin/python client_agent/agent.py demo \
   --cloud-url http://127.0.0.1:8081 \
   --idp-url http://127.0.0.1:8080 \
   --user dr.chen \
-  --rp redcap.healthcenter.example
+  --rp redcap.healthcenter.example \
+  --sig-alg ML-DSA-65 \
+  --wire-format binary \
+  --use-keystore
 
 # 3. Active wire-split attack on c2 (aborts locally on workstation before OpenFHE::Decrypt)
 .venv/bin/python client_agent/agent.py demo \
@@ -237,7 +240,7 @@ curl -s http://127.0.0.1:8081/api/cloud/status | python3 -m json.tool
 
 ---
 
-## Test 5: Native C++ (`15/15`) & Python (`18/18`) Test Suites
+## Test 5: Native C++ (`15/15`) & Python (`21/21`) Test Suites
 
 ### Step 5.1: Build & Run All 15 C++ Security Tests
 ```bash
@@ -252,14 +255,14 @@ You should see:
 ALL 15 C++ OPENFHE-CKKS + HARDENED HAL + WIRE-SPLIT SECURITY TESTS PASSED!
 ```
 
-### Step 5.2: Run All 18 Python Integration Tests & Live OS Signal Collector
+### Step 5.2: Run All 21 Python Integration Tests & Live OS Signal Collector
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r webapp/requirements.txt pytest httpx
 cd webapp && ../.venv/bin/pytest -v test_webapp.py
 cd .. && .venv/bin/python client_agent/agent.py collect
 ```
-You should see **`18 passed`**, covering:
+You should see **`21 passed`**, covering:
 - 128-bit PQ OpenFHE parameters & numerical fidelity
 - Honest normal-shift, remote-consult, and stolen-account scoring
 - All tamper modes (`bitflip_ciphertext` / `c₀`, `bitflip_c1`, `bitflip_c2`, `forge_score_zero`, `replay_session`, `tamper_tag`, `forged_dpop`)
@@ -268,6 +271,9 @@ You should see **`18 passed`**, covering:
 - Shadow Mode vs. Enforce Mode (including the invariant that tampered ciphertexts still abort before decryption in Shadow Mode)
 - Full Phase B Wire-Split workstation agent against zero-key cloud endpoints
 - Live 5-signal local OS collector (`client_agent/collectors.py`) and policy-weighted single-signal / EPCS tier boundaries
+- End-to-end NIST FIPS 204 `ML-DSA-65` post-quantum outer signatures across `/api/sso/login`, OIDC PKCE + DPoP + SD-JWT, and wire-split
+- Compact binary `CKWB` v1 wire-split transport (`-25.0%` wire bytes vs. Base64 JSON) and fail-closed malformed frame rejection
+- `AES-256-GCM` OS Keychain / Apple Silicon SEP-aware `WorkstationKeyStore` sealing, reload, and AAD/ciphertext tamper defense
 
 ### Step 5.3: Reproduce Paper Benchmarks
 ```bash

@@ -72,6 +72,7 @@ class SsoLoginRequest(BaseModel):
         "forged_dpop",
     ] = "none"
     threshold: float = Field(default=0.15, ge=-10.0, le=100.0, allow_inf_nan=False)
+    signature_alg: Literal["ES256", "ML-DSA-65"] = "ES256"
 
     @field_validator("context_signals")
     @classmethod
@@ -151,6 +152,7 @@ def api_sso_login(req: SsoLoginRequest) -> dict:
             circuit_mode=req.circuit_mode,
             tamper_mode=req.tamper_mode,
             threshold=req.threshold,
+            signature_alg=req.signature_alg,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

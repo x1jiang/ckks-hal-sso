@@ -14,7 +14,7 @@ In a hospital where clinicians roam across shared bedside terminals, workstation
 
 - **OpenFHE v1.6.1 `CKKSRNS` (BSD-2-Clause):** Evaluates encrypted 5-signal policy-weighted clinical context risk scoring (`squared_diff` risk deviation or `dot_product` weighted trust) at $\ge 128$-bit quantum security ($N = 16384$, $\log_2 Q = 110 \le 411$). The clinician's encrypted baseline `ct_base` is stored centrally in the cloud risk store, while the clinician's smartcard or hardware passkey holds only compact cryptographic keys.
 - **Hardened HAL `CF13` (MIT):** Verifies the algebraic integrity of **all three degree-2 ciphertext polynomials `(c0, c1, c2)`** across `16,384 slots × 2 RNS limbs × 3 parallel keys × 3 polynomials = 294,912` polynomial-coefficient MAC checks (`147`-bit algebraic forgery soundness $\le 2^{-147}$, backed by a 256-bit `HMAC-SHA256`/`AES-256-CTR` PRF giving `128`-bit post-quantum security overall) **before** `OpenFHE::Decrypt` is ever invoked.
-- **OAuth 2.1 + FAPI 2.0 + RFC 9449 DPoP + Oblivious P-256 UPPRESSO + SD-JWT (RFC 9901):** Hardware-binds every request to the workstation's ES256 DPoP key, blinds the target portal from the IdP using NIST P-256 oblivious scalar multiplication (`P_blind = r · H(rp_id)` so the IdP never receives plaintext `rp_id`), derives unlinkable deterministic pairwise subjects (`sub_pair = unblind(k_uid · P_blind)`), and discloses only `{"clinical_risk_cleared": true}` to the portal.
+- **OAuth 2.1 + FAPI 2.0 + Dual-Stack RFC 9449 DPoP (`ES256` & NIST FIPS 204 `ML-DSA-65`) + Oblivious P-256 UPPRESSO + SD-JWT (RFC 9901):** Binds every request to the workstation's `ES256` or post-quantum `ML-DSA-65` DPoP key (sealed locally under `AES-256-GCM` OS Keychain custody via `client_agent/keystore.py`), blinds the target portal from the IdP using NIST P-256 oblivious scalar multiplication (`P_blind = r · H(rp_id)` so the IdP never receives plaintext `rp_id`), derives unlinkable deterministic pairwise subjects (`sub_pair = unblind(k_uid · P_blind)`), and discloses only `{"clinical_risk_cleared": true}` to the portal. Compact binary `CKWB` v1 framing (`/api/cloud/enroll-bin`, `/api/cloud/eval-bin`) eliminates Base64 JSON bloat (`7.60 MB` vs. `10.14 MB`, `-25.0%`).
 
 ### Trust Boundary & Architectural Scope
 
@@ -68,7 +68,7 @@ Policy weighting prevents single-signal workflow false lockouts (an unscheduled 
 |---|---|---|
 | RLWE Security | OpenFHE v1.6.1 `CKKSRNS`, $N=16384$, $\log_2 Q = 110$ (`UNIFORM_TERNARY`) | HomomorphicEncryption.org 128-bit Quantum ($\le 411$ bits; 301-bit margin) |
 | Ciphertext Integrity | Hardened HAL `CF13` ($t=3$ parallel RNS keys, `294,912` checks across `(c0,c1,c2)`, $147$-bit algebraic soundness / $128$-bit PQ PRF) | Verify-Before-Decrypt (protects CKKS evaluation integrity against malicious cloud; raw decryption outputs stay local to sk holder, with calibrated noise flooding required if ever shared externally) |
-| Token Binding | OAuth 2.1 + PKCE `S256` + RFC 9449 `ES256` DPoP | FAPI 2.0 / NIST SP 800-63B sender-constrained tokens (outer ECC queued for `ML-DSA-65`/`SLH-DSA`) |
+| Token Binding & PQ Outer Sigs | OAuth 2.1 + PKCE `S256` + Dual-Stack RFC 9449 DPoP (`ES256` + NIST FIPS 204 `ML-DSA-65`) + OS Keychain `AES-256-GCM` custody | FAPI 2.0 / NIST SP 800-63B + NIST FIPS 204 post-quantum outer tokens (`SLH-DSA` & PQ-OPRF scoped for root certs & UPPRESSO) |
 | Healthcare Privacy | Encrypted clinical context + Oblivious P-256 UPPRESSO `PID_RP` + SD-JWT | HIPAA `45 CFR 164.312(d)`, DEA EPCS step-up governance, zero staff surveillance |
 
 ---

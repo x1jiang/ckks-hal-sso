@@ -1176,7 +1176,7 @@
       After verification passes, the workstation decrypts the scalar score locally, checks policy, and presents a minimal <span class="term" tabindex="0" data-gloss="Selective Disclosure JSON Web Token (RFC 9901): reveals only clinical_risk_cleared: true and HIPAA metadata without exposing underlying workstation signals.">RFC 9901 SD-JWT</span> to the clinical or research portal.
     </p>
     <div class="rigor">
-      <strong>Measured performance &amp; wire-split payload:</strong> Because Mode A omits rotation key-switching to keep <code>CF13</code> exact, <code>OpenFHE::Decrypt</code> returns the 5 weighted elementwise slots <code>[wᵢ (xᵢ − bᵢ)²]</code> summed locally on the workstation. Mean native C++ crypto compute is <code>37.45 ± 1.61 ms</code> locally (<code>38.10 ms</code> in-process Python) and <code>41.43 ± 1.66 ms</code> on warm Cloud Run (2 vCPU), with exact error <code>≤ 8.5 × 10⁻¹²</code> (well below <code>5 × 10⁻⁷</code>). A physically separated 3-process HTTP wire split completes in <code>~132 ms</code> (<code>2.10 MB</code> binary upload / <code>5.51 MB</code> binary download before Base64), with wire decoding metadata pinned locally before HAL verification.
+      <strong>Measured performance &amp; compact CKWB wire-split payload:</strong> Because Mode A omits rotation key-switching to keep <code>CF13</code> exact, <code>OpenFHE::Decrypt</code> returns the 5 weighted elementwise slots <code>[wᵢ (xᵢ − bᵢ)²]</code> summed locally on the workstation. Mean native C++ crypto compute is <code>37.45 ± 1.61 ms</code> locally (<code>38.10 ms</code> in-process Python) and <code>41.43 ± 1.66 ms</code> on warm Cloud Run (2 vCPU), with exact error <code>≤ 8.5 × 10⁻¹²</code> (well below <code>5 × 10⁻⁷</code>). Switching outer JWS/DPoP/SD-JWT signatures from <code>ES256</code> to NIST FIPS 204 <code>ML-DSA-65</code> adds only <code>+0.69 ms</code> (<code>18.59 KB</code> vs. <code>2.23 KB</code> outer tokens), while binary <code>CKWB</code> v1 framing (<code>/api/cloud/eval-bin</code>) cuts wire-split payload bytes by <strong>25.0%</strong> (<code>7.60 MB</code> vs. <code>10.14 MB</code> Base64 JSON: <code>2.10 MB</code> upload / <code>5.51 MB</code> download), with wire decoding metadata pinned locally before HAL verification.
     </div>
   </section>
 
@@ -1203,8 +1203,8 @@
         <p>Preventing forged <code>Risk = 0.00</code> logins does <strong>not</strong> depend on lattice, RSA, or ECC hardness: Hardened HAL <code>CF13</code> (<code>t = 3</code>) gets its 147-bit algebraic forgery bound from finite-field polynomial identity testing and its 128-bit PQ PRF from 256-bit <code>AES-256-CTR</code>/<code>HMAC-SHA256</code> across <code>(c₀, c₁, c₂)</code>. Moreover, because our circuit is only a depth-1 sum over 5 squares, confidentiality uniquely admits an <strong>unstructured plain-LWE tensor-sum fallback</strong> (<code>Σ (cᵢ−bᵢ)⊗(cᵢ−bᵢ)</code>, ~8–16 MB, no relinearization) with the same HAL <code>CF13</code> MAC if structured rings ever erode.</p>
       </div>
       <div class="lattice-card">
-        <h4>4. Honest Production Scope (Outer ECC Migration)</h4>
-        <p>While the CKKS core and HAL MAC are post-quantum today, outer OAuth DPoP / SD-JWT signatures (<code>ES256</code>) and oblivious UPPRESSO blinding (<code>P-256</code>) still rely on elliptic-curve groups. Following the Dec 3 joint vendor PQC statement and the <a href="https://www.anthropic.com/news/joint-statement-cryptography" target="_blank" rel="noopener noreferrer">Dec 5, 2026 Anthropic/OpenAI joint statement</a> (pulling internal PQC migration to H1 2027 over classical-crypto weaknesses while confirming NIST PQC standards are unaffected), upgrading those outer primitives to <code>ML-DSA-65</code> (FIPS 204), hash-based <code>SLH-DSA</code> (FIPS 205), and a post-quantum OPRF is the top production priority.</p>
+        <h4>4. Dual-Stack FIPS 204 Outer Tokens &amp; PQ-OPRF Scope</h4>
+        <p>Following the Dec 3 joint vendor PQC statement and the <a href="https://www.anthropic.com/news/joint-statement-cryptography" target="_blank" rel="noopener noreferrer">Dec 5, 2026 Anthropic/OpenAI joint statement</a> (pulling internal PQC migration to H1 2027 over classical-crypto weaknesses while confirming NIST PQC standards are unaffected), <strong>CKKS-HAL-SSO</strong> ships dual-stack <code>ES256</code> and NIST FIPS 204 <code>ML-DSA-65</code> signatures across DPoP, OAuth 2.1 access/ID tokens, workstation attestation, and RFC 9901 SD-JWTs (sealed locally under <code>AES-256-GCM</code> OS Keychain custody). Only oblivious UPPRESSO blinding still uses <code>P-256</code> pending a standardized post-quantum OPRF alongside hash-based FIPS 205 (<code>SLH-DSA</code>) root/issuer certs.</p>
       </div>
     </div>
   </section>
@@ -1276,8 +1276,8 @@
       <dd>Hardened Catalano–Fiore homomorphic MAC using three parallel RNS keys per limb, providing 147-bit algebraic forgery soundness (128-bit post-quantum PRF security) over exact depth-1 quadratic evaluations.</dd>
       <dt>Verify-Before-Decrypt</dt>
       <dd>Client-side invariant requiring full constant-time HAL verification prior to calling <code>OpenFHE::Decrypt</code>, guaranteeing evaluation integrity against forged, corrupted, or replayed ciphertexts.</dd>
-      <dt>RFC 9449 DPoP</dt>
-      <dd>Sender-constrained OAuth token binding using a workstation-held <code>ES256</code> key, rejecting stolen access tokens fail-closed before invoking OpenFHE.</dd>
+      <dt>RFC 9449 DPoP (ES256 + ML-DSA-65)</dt>
+      <dd>Sender-constrained OAuth token binding using a workstation-held <code>ES256</code> or post-quantum NIST FIPS 204 <code>ML-DSA-65</code> key (sealed in OS Keychain under <code>AES-256-GCM</code>), rejecting stolen access tokens fail-closed before invoking OpenFHE.</dd>
       <dt>UPPRESSO</dt>
       <dd>Privacy-preserving SSO blinding scheme hiding relying-party identity from the IdP (<code>PID_RP</code>) and assigning unlinkable pairwise subjects (<code>sub_pair</code>) per portal.</dd>
       <dt>RFC 9901 SD-JWT</dt>

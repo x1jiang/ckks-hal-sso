@@ -21,19 +21,24 @@ import json
 import math
 import platform
 import secrets
+import struct
 import threading
 import time
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, mldsa
 from cryptography.hazmat.primitives.asymmetric.utils import (
     decode_dss_signature,
     encode_dss_signature,
 )
+
+SUPPORTED_SIG_ALGS: tuple[str, ...] = ("ES256", "ML-DSA-65")
+MAX_CKWB_FRAME_BYTES: int = 16 * 1024 * 1024
 
 IDP_ISSUER = "https://sso-idp.healthcenter.example"
 EVALUATOR_AUD = "https://risk-evaluator.healthcenter.example"
@@ -187,24 +192,44 @@ def b64url_decode(s: str) -> bytes:
     return base64.urlsafe_b64decode(s + pad)
 
 
-def sign_es256_jwt(header: dict[str, Any], payload: dict[str, Any], private_key: ec.EllipticCurvePrivateKey) -> str:
+def sign_jwt(
+    header: dict[str, Any],
+    payload: dict[str, Any],
+    private_key: ec.EllipticCurvePrivateKey | mldsa.MLDSA65PrivateKey,
+) -> str:
+    """Sign a JWS compact token with either ES256 (ECDSA P-256) or ML-DSA-65 (NIST FIPS 204)."""
+    alg = header.get("alg")
     h_b64 = b64url_encode(json.dumps(header, separators=(",", ":"), sort_keys=True).encode())
     p_b64 = b64url_encode(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode())
     signing_input = f"{h_b64}.{p_b64}".encode("ascii")
-    der_sig = private_key.sign(signing_input, ec.ECDSA(hashes.SHA256()))
-    r, s = decode_dss_signature(der_sig)
-    raw_sig = r.to_bytes(32, "big") + s.to_bytes(32, "big")
+
+    if isinstance(private_key, mldsa.MLDSA65PrivateKey):
+        if alg not in ("ML-DSA-65", "none"):
+            raise ValueError(f"Key/header alg mismatch for ML-DSA-65 key: {alg}")
+        raw_sig = private_key.sign(signing_input)
+    elif isinstance(private_key, ec.EllipticCurvePrivateKey):
+        der_sig = private_key.sign(signing_input, ec.ECDSA(hashes.SHA256()))
+        r, s = decode_dss_signature(der_sig)
+        raw_sig = r.to_bytes(32, "big") + s.to_bytes(32, "big")
+    else:
+        raise TypeError("Unsupported private key type for JWT signing")
     return f"{h_b64}.{p_b64}.{b64url_encode(raw_sig)}"
 
 
-def verify_es256_jwt(
+def sign_es256_jwt(header: dict[str, Any], payload: dict[str, Any], private_key: ec.EllipticCurvePrivateKey) -> str:
+    return sign_jwt(header, payload, private_key)
+
+
+def verify_jwt(
     token: str,
-    public_key: ec.EllipticCurvePublicKey,
+    public_key: ec.EllipticCurvePublicKey | mldsa.MLDSA65PublicKey | dict[str, Any],
     *,
     expected_typ: str | None = None,
     expected_iss: str | None = None,
     expected_aud: str | None = None,
+    allowed_algs: tuple[str, ...] = SUPPORTED_SIG_ALGS,
 ) -> tuple[bool, dict[str, Any], dict[str, Any], str]:
+    """Fail-closed JWS verification supporting ES256 and NIST FIPS 204 ML-DSA-65."""
     try:
         parts = token.split(".")
         if len(parts) != 3:
@@ -213,19 +238,36 @@ def verify_es256_jwt(
         payload = json.loads(b64url_decode(parts[1]))
         if not isinstance(header, dict) or not isinstance(payload, dict):
             return False, {}, {}, "JWT header/payload must be JSON objects"
-        if header.get("alg") != "ES256":
-            return False, header, payload, f"Unsupported JWT alg: {header.get('alg')}"
+        alg = str(header.get("alg", ""))
+        if alg not in allowed_algs:
+            return False, header, payload, f"Unsupported JWT alg: {alg}"
         if expected_typ is not None and header.get("typ") != expected_typ:
             return False, header, payload, f"Unexpected JWT typ: {header.get('typ')}"
 
+        key_obj = public_key.get(alg) if isinstance(public_key, dict) else public_key
+        if key_obj is None:
+            return False, header, payload, f"No public key configured for alg: {alg}"
+
         raw_sig = b64url_decode(parts[2])
-        if len(raw_sig) != 64:
-            return False, header, payload, "Invalid ES256 signature length"
-        r = int.from_bytes(raw_sig[:32], "big")
-        s = int.from_bytes(raw_sig[32:], "big")
-        der_sig = encode_dss_signature(r, s)
         signing_input = f"{parts[0]}.{parts[1]}".encode("ascii")
-        public_key.verify(der_sig, signing_input, ec.ECDSA(hashes.SHA256()))
+
+        if alg == "ES256":
+            if not isinstance(key_obj, ec.EllipticCurvePublicKey):
+                return False, header, payload, "Key type mismatch: expected EC P-256 public key for ES256"
+            if len(raw_sig) != 64:
+                return False, header, payload, "Invalid ES256 signature length"
+            r = int.from_bytes(raw_sig[:32], "big")
+            s = int.from_bytes(raw_sig[32:], "big")
+            der_sig = encode_dss_signature(r, s)
+            key_obj.verify(der_sig, signing_input, ec.ECDSA(hashes.SHA256()))
+        elif alg == "ML-DSA-65":
+            if not isinstance(key_obj, mldsa.MLDSA65PublicKey):
+                return False, header, payload, "Key type mismatch: expected ML-DSA-65 public key"
+            if len(raw_sig) != 3309:
+                return False, header, payload, f"Invalid ML-DSA-65 signature length: {len(raw_sig)}"
+            key_obj.verify(raw_sig, signing_input)
+        else:
+            return False, header, payload, f"Unsupported JWT alg: {alg}"
 
         now = int(time.time())
         if "exp" in payload and now > int(payload["exp"]):
@@ -243,6 +285,24 @@ def verify_es256_jwt(
         return False, {}, {}, f"JWT verification failed: {exc}"
 
 
+def verify_es256_jwt(
+    token: str,
+    public_key: ec.EllipticCurvePublicKey,
+    *,
+    expected_typ: str | None = None,
+    expected_iss: str | None = None,
+    expected_aud: str | None = None,
+) -> tuple[bool, dict[str, Any], dict[str, Any], str]:
+    return verify_jwt(
+        token,
+        public_key,
+        expected_typ=expected_typ,
+        expected_iss=expected_iss,
+        expected_aud=expected_aud,
+        allowed_algs=("ES256",),
+    )
+
+
 def ec_public_key_to_jwk(pub: ec.EllipticCurvePublicKey, kid: str | None = None) -> dict[str, str]:
     nums = pub.public_numbers()
     jwk = {
@@ -256,14 +316,37 @@ def ec_public_key_to_jwk(pub: ec.EllipticCurvePublicKey, kid: str | None = None)
     return jwk
 
 
+def mldsa_public_key_to_jwk(pub: mldsa.MLDSA65PublicKey, kid: str | None = None) -> dict[str, str]:
+    """Serialize NIST FIPS 204 ML-DSA-65 public key as IETF JOSE AKP JWK (draft-ietf-cose-dilithium)."""
+    raw_pub = pub.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    jwk = {
+        "kty": "AKP",
+        "alg": "ML-DSA-65",
+        "pub": b64url_encode(raw_pub),
+    }
+    if kid:
+        jwk["kid"] = kid
+    return jwk
+
+
+def public_key_to_jwk(
+    pub: ec.EllipticCurvePublicKey | mldsa.MLDSA65PublicKey, kid: str | None = None
+) -> dict[str, str]:
+    if isinstance(pub, mldsa.MLDSA65PublicKey):
+        return mldsa_public_key_to_jwk(pub, kid=kid)
+    return ec_public_key_to_jwk(pub, kid=kid)
+
+
 def jwk_thumbprint(jwk: dict[str, Any]) -> str:
-    if jwk.get("kty") != "EC" or jwk.get("crv") != "P-256":
-        raise ValueError("Unsupported JWK type/curve; expected EC P-256")
-    canonical = json.dumps(
-        {"crv": jwk["crv"], "kty": jwk["kty"], "x": jwk["x"], "y": jwk["y"]},
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode("ascii")
+    if not isinstance(jwk, dict):
+        raise ValueError("JWK must be a dict")
+    if jwk.get("kty") == "EC" and jwk.get("crv") == "P-256":
+        canonical_obj = {"crv": jwk["crv"], "kty": jwk["kty"], "x": jwk["x"], "y": jwk["y"]}
+    elif jwk.get("kty") == "AKP" and jwk.get("alg") == "ML-DSA-65":
+        canonical_obj = {"alg": jwk["alg"], "kty": jwk["kty"], "pub": jwk["pub"]}
+    else:
+        raise ValueError("Unsupported JWK type; expected EC P-256 or AKP ML-DSA-65")
+    canonical = json.dumps(canonical_obj, separators=(",", ":"), sort_keys=True).encode("ascii")
     return b64url_encode(hashlib.sha256(canonical).digest())
 
 
@@ -277,6 +360,66 @@ def jwk_to_ec_public_key(jwk: dict[str, Any]) -> ec.EllipticCurvePublicKey:
     x = int.from_bytes(x_bytes, "big")
     y = int.from_bytes(y_bytes, "big")
     return ec.EllipticCurvePublicNumbers(x, y, ec.SECP256R1()).public_key()
+
+
+def jwk_to_mldsa_public_key(jwk: dict[str, Any]) -> mldsa.MLDSA65PublicKey:
+    if not isinstance(jwk, dict) or jwk.get("kty") != "AKP" or jwk.get("alg") != "ML-DSA-65":
+        raise ValueError("Unsupported JWK; expected AKP ML-DSA-65 public key")
+    pub_bytes = b64url_decode(jwk["pub"])
+    if len(pub_bytes) != 1952:
+        raise ValueError(f"Invalid ML-DSA-65 public key length: {len(pub_bytes)}")
+    return mldsa.MLDSA65PublicKey.from_public_bytes(pub_bytes)
+
+
+def jwk_to_public_key(jwk: dict[str, Any]) -> ec.EllipticCurvePublicKey | mldsa.MLDSA65PublicKey:
+    if not isinstance(jwk, dict):
+        raise ValueError("JWK must be a JSON object")
+    if jwk.get("kty") == "AKP" and jwk.get("alg") == "ML-DSA-65":
+        return jwk_to_mldsa_public_key(jwk)
+    return jwk_to_ec_public_key(jwk)
+
+
+def pack_ckwb_frame(ct_b64: str, tag_b64: str, *, compress: bool = False) -> bytes:
+    """Pack Base64 ciphertext + HAL tag into a compact binary CKWB v1 stream (-25% vs JSON Base64)."""
+    ct_raw = base64.b64decode(ct_b64)
+    tag_raw = base64.b64decode(tag_b64)
+    body = struct.pack(">II", len(ct_raw), len(tag_raw)) + ct_raw + tag_raw
+    flags = 1 if compress else 0
+    if compress:
+        body = zlib.compress(body, level=1)
+    return b"CKWB\x01" + bytes([flags]) + body
+
+
+def unpack_ckwb_frame(frame: bytes) -> tuple[str, str, dict[str, int]]:
+    """Unpack a binary CKWB v1 frame into (ct_b64, tag_b64, byte_stats) with strict bounds checks."""
+    if len(frame) < 14 or len(frame) > MAX_CKWB_FRAME_BYTES:
+        raise ValueError("Invalid CKWB binary wire frame size")
+    if frame[:5] != b"CKWB\x01":
+        raise ValueError("Invalid CKWB binary wire magic/version")
+    flags = frame[5]
+    payload = frame[6:]
+    if flags & 1:
+        decomp = zlib.decompressobj()
+        payload = decomp.decompress(payload, MAX_CKWB_FRAME_BYTES)
+        if decomp.unconsumed_tail:
+            raise ValueError("Compressed CKWB payload exceeds maximum frame limit")
+    if len(payload) < 8:
+        raise ValueError("Truncated CKWB binary payload header")
+    ct_len, tag_len = struct.unpack(">II", payload[:8])
+    if ct_len == 0 or tag_len == 0 or 8 + ct_len + tag_len != len(payload):
+        raise ValueError("CKWB binary length header mismatch")
+    ct_raw = payload[8 : 8 + ct_len]
+    tag_raw = payload[8 + ct_len :]
+    return (
+        base64.b64encode(ct_raw).decode("ascii"),
+        base64.b64encode(tag_raw).decode("ascii"),
+        {
+            "wire_frame_bytes": len(frame),
+            "ct_binary_bytes": ct_len,
+            "tag_binary_bytes": tag_len,
+            "compressed": bool(flags & 1),
+        },
+    )
 
 
 def validate_context_vec(vec: list[float]) -> list[float]:
@@ -505,6 +648,7 @@ class EnrolledUserRecord:
     passkey_credential_id: str
     enroll_telemetry: dict[str, Any]
     dpop_priv: ec.EllipticCurvePrivateKey = field(default_factory=lambda: ec.generate_private_key(ec.SECP256R1()))
+    dpop_mldsa_priv: mldsa.MLDSA65PrivateKey = field(default_factory=mldsa.MLDSA65PrivateKey.generate)
 
 
 class CkksHalSsoOrchestrator:
@@ -516,6 +660,9 @@ class CkksHalSsoOrchestrator:
         self.idp_kid = "health-idp-es256-2026-01"
         self.idp_priv = ec.generate_private_key(ec.SECP256R1())
         self.idp_pub = self.idp_priv.public_key()
+        self.idp_pq_kid = "health-idp-mldsa65-2026-01"
+        self.idp_mldsa_priv = mldsa.MLDSA65PrivateKey.generate()
+        self.idp_mldsa_pub = self.idp_mldsa_priv.public_key()
         self.idp_pairwise_salt = secrets.token_bytes(32)
         self.tenant_id = "org.healthcenter.clinical-sso"
         self.relying_parties = {
@@ -523,21 +670,29 @@ class CkksHalSsoOrchestrator:
                 "name": "Clinical EHR & Chart Portal",
                 "scope": "openid proof:zero_trust_risk proof:hipaa_ephi",
                 "category": "Clinical ePHI Workstation",
+                "default_risk_threshold": 0.15,
+                "default_trust_threshold": 0.70,
             },
             "epcs.healthcenter.example": {
                 "name": "Controlled-Substance Ordering (EPCS)",
                 "scope": "openid proof:zero_trust_risk proof:dea_epcs",
                 "category": "High-Assurance Prescribing",
+                "default_risk_threshold": 0.10,
+                "default_trust_threshold": 0.78,
             },
             "redcap.healthcenter.example": {
                 "name": "REDCap & OMOP Research Cohort",
                 "scope": "openid proof:zero_trust_risk proof:irb_research",
                 "category": "Clinical Research Enclave",
+                "default_risk_threshold": 0.15,
+                "default_trust_threshold": 0.70,
             },
             "ops.healthcenter.example": {
                 "name": "Faculty & Institutional Operations Portal",
                 "scope": "openid proof:zero_trust_risk proof:institutional_ops",
                 "category": "Academic Operations & Strategy",
+                "default_risk_threshold": 0.20,
+                "default_trust_threshold": 0.65,
             },
         }
         self.users: dict[str, EnrolledUserRecord] = {}
@@ -672,6 +827,19 @@ class CkksHalSsoOrchestrator:
         template = [0.08, 0.22, 0.05, 0.16, 0.28]
         return [round(template[i % len(template)], 3) for i in range(d)]
 
+    def idp_public_key_map(self) -> dict[str, Any]:
+        return {
+            "ES256": self.idp_pub,
+            "ML-DSA-65": self.idp_mldsa_pub,
+        }
+
+    def idp_signing_material(self, sig_alg: str) -> tuple[str, str, Any]:
+        if sig_alg == "ML-DSA-65":
+            return "ML-DSA-65", self.idp_pq_kid, self.idp_mldsa_priv
+        if sig_alg == "ES256":
+            return "ES256", self.idp_kid, self.idp_priv
+        raise ValueError(f"Unsupported signature_alg '{sig_alg}'; expected one of {SUPPORTED_SIG_ALGS}")
+
     def run_sso_authentication(
         self,
         user_id: str,
@@ -682,11 +850,14 @@ class CkksHalSsoOrchestrator:
         circuit_mode: str = "squared_diff",
         tamper_mode: str = "none",
         threshold: float = 0.15,
+        signature_alg: str = "ES256",
     ) -> dict[str, Any]:
         if not math.isfinite(threshold):
             raise ValueError("threshold must be finite")
         if custom_noise is not None and not math.isfinite(custom_noise):
             raise ValueError("custom_noise must be finite")
+        if signature_alg not in SUPPORTED_SIG_ALGS:
+            raise ValueError(f"signature_alg must be one of {SUPPORTED_SIG_ALGS}")
 
         uid = user_id.strip().lower()
         with self._lock:
@@ -727,7 +898,9 @@ class CkksHalSsoOrchestrator:
                 f"OPENFHE-CKKS-MODE-A|{circuit_mode}|dim={len(user.baseline_raw)}".encode()
             ).hexdigest()[:24]
 
-            dpop_jwk = ec_public_key_to_jwk(user.dpop_priv.public_key())
+            alg_used, kid_used, idp_priv_used = self.idp_signing_material(signature_alg)
+            user_dpop_priv = user.dpop_mldsa_priv if alg_used == "ML-DSA-65" else user.dpop_priv
+            dpop_jwk = public_key_to_jwk(user_dpop_priv.public_key())
             dpop_jkt = jwk_thumbprint(dpop_jwk)
 
             # IdP-signed access token carries ONLY blinded sub_blind & pid_rp (zero plaintext rp_id!)
@@ -742,10 +915,10 @@ class CkksHalSsoOrchestrator:
                 "jti": jti,
                 "cnf": {"jkt": dpop_jkt},
             }
-            access_token = sign_es256_jwt(
-                {"alg": "ES256", "typ": "at+jwt", "kid": self.idp_kid},
+            access_token = sign_jwt(
+                {"alg": alg_used, "typ": "at+jwt", "kid": kid_used},
                 access_token_payload,
-                self.idp_priv,
+                idp_priv_used,
             )
 
             dpop_proof_payload = {
@@ -756,18 +929,22 @@ class CkksHalSsoOrchestrator:
                 "ath": b64url_encode(hashlib.sha256(access_token.encode("ascii")).digest()),
             }
             if tamper_mode == "forged_dpop":
-                forged_priv = ec.generate_private_key(ec.SECP256R1())
-                forged_jwk = ec_public_key_to_jwk(forged_priv.public_key())
-                dpop_proof = sign_es256_jwt(
-                    {"alg": "ES256", "typ": "dpop+jwt", "jwk": forged_jwk},
+                forged_priv = (
+                    mldsa.MLDSA65PrivateKey.generate()
+                    if alg_used == "ML-DSA-65"
+                    else ec.generate_private_key(ec.SECP256R1())
+                )
+                forged_jwk = public_key_to_jwk(forged_priv.public_key())
+                dpop_proof = sign_jwt(
+                    {"alg": alg_used, "typ": "dpop+jwt", "jwk": forged_jwk},
                     dpop_proof_payload,
                     forged_priv,
                 )
             else:
-                dpop_proof = sign_es256_jwt(
-                    {"alg": "ES256", "typ": "dpop+jwt", "jwk": dpop_jwk},
+                dpop_proof = sign_jwt(
+                    {"alg": alg_used, "typ": "dpop+jwt", "jwk": dpop_jwk},
                     dpop_proof_payload,
-                    user.dpop_priv,
+                    user_dpop_priv,
                 )
 
             # ---- PHASE 2: Compute Server Fail-Closed OAuth 2.1 + RFC 9449 DPoP Verification ----
@@ -775,9 +952,9 @@ class CkksHalSsoOrchestrator:
             presented_jkt = ""
             dpop_failure_reason = ""
             try:
-                at_ok, _, at_claims, at_err = verify_es256_jwt(
+                at_ok, _, at_claims, at_err = verify_jwt(
                     access_token,
-                    self.idp_pub,
+                    self.idp_public_key_map(),
                     expected_typ="at+jwt",
                     expected_iss=IDP_ISSUER,
                     expected_aud=EVALUATOR_AUD,
@@ -787,8 +964,8 @@ class CkksHalSsoOrchestrator:
                     raise ValueError("Malformed DPoP JWT")
                 dpop_header_raw = json.loads(b64url_decode(dpop_parts[0]))
                 dpop_jwk_presented = dpop_header_raw["jwk"]
-                dpop_pub = jwk_to_ec_public_key(dpop_jwk_presented)
-                dpop_sig_ok, _, dpop_claims, dpop_err = verify_es256_jwt(
+                dpop_pub = jwk_to_public_key(dpop_jwk_presented)
+                dpop_sig_ok, _, dpop_claims, dpop_err = verify_jwt(
                     dpop_proof,
                     dpop_pub,
                     expected_typ="dpop+jwt",
@@ -833,9 +1010,16 @@ class CkksHalSsoOrchestrator:
                 "jti": jti,
                 "circuit_hash": circuit_hash,
                 "dataset_id_session": dataset_id_session,
+                "signature_alg": alg_used,
+                "signature_pq_safe": alg_used == "ML-DSA-65",
                 "dpop_jkt_expected": dpop_jkt,
                 "dpop_jkt_presented": presented_jkt,
                 "dpop_verified": dpop_verified,
+                "token_sizes_bytes": {
+                    "access_token": len(access_token),
+                    "dpop_proof": len(dpop_proof),
+                    "sd_jwt": 0,
+                },
                 "access_token_claims": access_token_payload,
             }
 
@@ -939,13 +1123,15 @@ class CkksHalSsoOrchestrator:
                     "_sd_alg": "sha-256",
                     "_sd": [sd_digest],
                 }
-                sd_jwt_token = sign_es256_jwt(
-                    {"alg": "ES256", "typ": "vc+sd-jwt", "kid": self.idp_kid},
+                sd_jwt_token = sign_jwt(
+                    {"alg": alg_used, "typ": "vc+sd-jwt", "kid": kid_used},
                     sd_payload,
-                    self.idp_priv,
+                    idp_priv_used,
                 ) + f"~{disclosure_b64}~"
+                sso_block["token_sizes_bytes"]["sd_jwt"] = len(sd_jwt_token)
                 sd_jwt_block = {
                     "token": sd_jwt_token,
+                    "signature_alg": alg_used,
                     "claims": sd_payload,
                     "disclosed_claim": {
                         "clinical_risk_cleared": True,
@@ -963,6 +1149,7 @@ class CkksHalSsoOrchestrator:
                     "pairwise_sub": sub_pair,
                     "tamper_mode": tamper_mode,
                     "circuit_mode": circuit_mode,
+                    "signature_alg": alg_used,
                     "dpop_verified": True,
                     "hal_verified": crypto_res["hal_verified"],
                     "decrypt_invoked": crypto_res["decrypt_invoked"],
@@ -986,10 +1173,16 @@ class CkksHalSsoOrchestrator:
 
     def get_status(self) -> dict[str, Any]:
         with self._lock:
+            es_jwk = ec_public_key_to_jwk(self.idp_pub, self.idp_kid)
+            es_jwk["use"] = "sig"
+            es_jwk["alg"] = "ES256"
+            pq_jwk = mldsa_public_key_to_jwk(self.idp_mldsa_pub, self.idp_pq_kid)
+            pq_jwk["use"] = "sig"
             return {
                 "engine": dict(self.engine_status),
+                "supported_signature_algs": list(SUPPORTED_SIG_ALGS),
                 "context_signals": list(CLINICAL_CONTEXT_SIGNALS),
-                "idp_jwks": {"keys": [ec_public_key_to_jwk(self.idp_pub, self.idp_kid)]},
+                "idp_jwks": {"keys": [es_jwk, pq_jwk]},
                 "relying_parties": dict(self.relying_parties),
                 "users": [
                     {

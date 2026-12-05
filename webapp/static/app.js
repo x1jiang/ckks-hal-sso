@@ -189,7 +189,8 @@ function renderHeTable(eng) {
     ["Ring dimension", `N = ${eng.ring_dimension.toLocaleString()}`, "Power-of-two cyclotomic ring", "Pass", "st-pass"],
     ["Ciphertext modulus", `${eng.total_log2_q.toFixed(0)} bits (${limbStr})`, `<= ${eng.he_std_max_log2_q_classic} bits classical / <= ${eng.he_std_max_log2_q_quantum} bits quantum`, eng.meets_he_std_128_quantum ? "Pass (128-bit quantum)" : "Pass (128-bit classical)", "st-pass"],
     ["HAL CF13 integrity", `${eng.hal_soundness_bits.toFixed(0)}-bit soundness (t = ${eng.hal_parallel_reps} keys)`, ">= 128-bit forgery bound + Verify-Before-Decrypt", "Pass (128-bit PQ)", "st-pass"],
-    ["HIPAA & Zero-Trust SSO", "Encrypted 5-signal context + SD-JWT boolean", "45 CFR 164.312(d) authentication + DEA EPCS / zero staff surveillance", "Aligned", "st-pass"],
+    ["Outer JWS / DPoP / SD-JWT", "Dual-stack ES256 + NIST FIPS 204 ML-DSA-65", "RFC 9449 DPoP + RFC 9901 SD-JWT + OS Keychain AES-256-GCM custody", "Pass (FIPS 204 PQ)", "st-pass"],
+    ["HIPAA & Zero-Trust SSO", "Encrypted 5-signal context + binary CKWB (-25%)", "45 CFR 164.312(d) authentication + DEA EPCS auto-tier / zero staff surveillance", "Aligned", "st-pass"],
   ];
 
   const tbody = el("tbody");
@@ -292,6 +293,14 @@ function renderFlame(c, step) {
   }
 }
 
+function getPortalDefaultThreshold(rpId, circuitMode) {
+  const rpInfo = (state.status && state.status.relying_parties && state.status.relying_parties[rpId]) || null;
+  if (circuitMode === "dot_product") {
+    return rpInfo && typeof rpInfo.default_trust_threshold === "number" ? rpInfo.default_trust_threshold : 0.70;
+  }
+  return rpInfo && typeof rpInfo.default_risk_threshold === "number" ? rpInfo.default_risk_threshold : 0.15;
+}
+
 const MISSIONS = {
   normal: {
     user: "dr.chen",
@@ -299,8 +308,19 @@ const MISSIONS = {
     scenario: "normal_shift",
     attack: "none",
     circuit: "squared_diff",
+    sigAlg: "ES256",
     threshold: 0.15,
     hint: "Watch all 5 green stages pass cleanly and unlock Clinical EHR with only a yes/no SD-JWT pass. Click Next step or Auto-play below.",
+  },
+  epcs_remote: {
+    user: "dr.chen",
+    rp: "epcs.healthcenter.example",
+    scenario: "remote_consult",
+    attack: "none",
+    circuit: "squared_diff",
+    sigAlg: "ES256",
+    threshold: 0.10,
+    hint: "Auto-tiered DEA EPCS policy (<= 0.10 vs. EHR <= 0.15): a remote consult (score 0.1055) clears Clinical EHR silently, yet triggers step-up MFA for controlled-substance prescribing.",
   },
   stolen: {
     user: "dr.chen",
@@ -308,7 +328,8 @@ const MISSIONS = {
     scenario: "stolen_account",
     attack: "none",
     circuit: "squared_diff",
-    threshold: 0.15,
+    sigAlg: "ES256",
+    threshold: 0.10,
     hint: "Off-campus IP + unmanaged host + expired MFA + 3 AM off-hours: watch blind cloud math stay honest (HAL passes Step 4) and policy trigger step-up MFA at Step 5.",
   },
   forge: {
@@ -317,7 +338,8 @@ const MISSIONS = {
     scenario: "stolen_account",
     attack: "forge_score_zero",
     circuit: "squared_diff",
-    threshold: 0.15,
+    sigAlg: "ES256",
+    threshold: 0.10,
     hint: "A hacked cloud tries to fake Risk = 0.00 for a stolen account: step to Step 3 and Step 4 to watch the HAL Seal Gate slam shut before OpenFHE decrypts!",
   },
   dpop: {
@@ -326,8 +348,19 @@ const MISSIONS = {
     scenario: "normal_shift",
     attack: "forged_dpop",
     circuit: "squared_diff",
+    sigAlg: "ES256",
     threshold: 0.15,
     hint: "A thief copies the access token onto another laptop without the hardware key: click Next step to watch Step 2 block it before OpenFHE even starts.",
+  },
+  pq_mldsa: {
+    user: "dr.chen",
+    rp: "ehr.healthcenter.example",
+    scenario: "normal_shift",
+    attack: "none",
+    circuit: "squared_diff",
+    sigAlg: "ML-DSA-65",
+    threshold: 0.15,
+    hint: "Full NIST FIPS 204 ML-DSA-65 post-quantum signatures on DPoP, OAuth 2.1 access token, and RFC 9901 SD-JWT alongside 128-bit PQ OpenFHE CKKS + HAL CF13.",
   },
 };
 
@@ -348,7 +381,7 @@ function renderLiveFlowMap(res, step) {
   $("ftitle-5").textContent = shortPortal;
 
   // Live data strings per node
-  const encStr = c ? `8 clues · ${c.timings_ms.client_ckks_encrypt.toFixed(1)} ms` : "8 clues sealed";
+  const encStr = c ? `5 signals · ${c.timings_ms.client_ckks_encrypt.toFixed(1)} ms` : "5 signals sealed";
   $("fdata-1").textContent = encStr;
 
   if (step < 2) {
@@ -486,6 +519,9 @@ function renderStep(step) {
   }
 
   $("app-card-name").textContent = sso.rp_name;
+  const activeSigAlg = sso.signature_alg || ($("sel-sig-alg") ? $("sel-sig-alg").value : "ES256");
+  const sigBadge = activeSigAlg === "ML-DSA-65" ? "ML-DSA-65 (FIPS 204 PQ)" : "ES256 (ECDSA P-256)";
+  if ($("fact-sig")) $("fact-sig").textContent = sigBadge;
   $("gauge-rail").classList.toggle("trust-mode", (c && c.circuit_mode === "dot_product") || $("sel-circuit").value === "dot_product");
 
   const sigSummary = vecs && vecs.signals && vecs.signals.length >= 5
@@ -566,11 +602,11 @@ function renderStep(step) {
     } else {
       wtTitle.textContent = "Step 2 of 5: Privacy-preserving SSO token bound to this portal session";
       wtBody.textContent =
-        `OAuth 2.1 PKCE S256 and ES256 DPoP hardware-key proof passed. UPPRESSO blinded "${sso.rp_id}" into ${sso.uppresso_blinded_pid_rp} so the IdP cannot track which hospital app was opened, ` +
+        `OAuth 2.1 PKCE S256 and ${activeSigAlg} DPoP hardware-key proof passed. UPPRESSO blinded "${sso.rp_id}" into ${sso.uppresso_blinded_pid_rp} so the IdP cannot track which hospital app was opened, ` +
         `and derived pairwise ID ${sso.pairwise_sub} plus one-time dataset ID ${sso.dataset_id_session.slice(0, 14)}... to stop cross-session replay.`;
       setTrace(
-        `Zone 1 Portal="${sso.rp_id}" + Clinician="${sso.user_id}"`,
-        `PKCE S256 + RFC 9449 DPoP(jkt=${sso.dpop_jkt_expected.slice(0, 10)}...) + UPPRESSO blind`,
+        `Zone 1 Portal="${sso.rp_id}" + Clinician="${sso.user_id}" + Sig="${activeSigAlg}"`,
+        `PKCE S256 + RFC 9449 ${activeSigAlg} DPoP(jkt=${sso.dpop_jkt_expected.slice(0, 10)}...) + UPPRESSO blind`,
         `Zone 3 Pairwise ID="${sso.pairwise_sub}" + Inspector tab "OIDC & DPoP"`
       );
 
@@ -794,6 +830,7 @@ async function runLive(startAtStep = null) {
       circuit_mode: $("sel-circuit").value,
       tamper_mode: tamperMode,
       threshold: thresh,
+      signature_alg: $("sel-sig-alg") ? $("sel-sig-alg").value : "ES256",
     };
     if (customPayload) body.context_signals = customPayload;
 
@@ -1006,7 +1043,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     $("sel-rp").value = m.rp;
     $("sel-attack").value = m.attack;
     $("sel-circuit").value = m.circuit;
-    $("inp-threshold").value = String(m.threshold);
+    if ($("sel-sig-alg") && m.sigAlg) $("sel-sig-alg").value = m.sigAlg;
+    $("inp-threshold").value = m.threshold.toFixed(2);
     state.probeScenario = m.scenario;
     state.useCustomSignals = false;
     $("probe-seg").querySelectorAll(".seg-opt").forEach((b) => {
@@ -1082,10 +1120,18 @@ document.addEventListener("DOMContentLoaded", async () => {
     state.useCustomSignals = false;
     runLive(null);
   });
-  $("sel-rp").addEventListener("change", () => runLive(null));
+  $("sel-rp").addEventListener("change", () => {
+    const defT = getPortalDefaultThreshold($("sel-rp").value, $("sel-circuit").value);
+    $("inp-threshold").value = defT.toFixed(2);
+    runLive(null);
+  });
   $("sel-attack").addEventListener("change", () => runLive(null));
+  if ($("sel-sig-alg")) {
+    $("sel-sig-alg").addEventListener("change", () => runLive(null));
+  }
   $("sel-circuit").addEventListener("change", (e) => {
-    $("inp-threshold").value = e.target.value === "dot_product" ? "0.70" : "0.15";
+    const defT = getPortalDefaultThreshold($("sel-rp").value, e.target.value);
+    $("inp-threshold").value = defT.toFixed(2);
     runLive(null);
   });
   $("inp-threshold").addEventListener("change", () => runLive(null));

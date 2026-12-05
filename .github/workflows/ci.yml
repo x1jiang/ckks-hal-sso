@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  crypto-and-sso-suite:
+    name: OpenFHE v1.6.1 + Hardened HAL CF13 + OIDC/PQ Suite
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build libssl-dev
+
+      - name: Cache compiled OpenFHE v1.6.1
+        id: cache-openfhe
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/openfhe-install
+          key: openfhe-v1.6.1-ubuntu24.04-x64-v1
+
+      - name: Build and install OpenFHE v1.6.1 (on cache miss)
+        if: steps.cache-openfhe.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch v1.6.1 https://github.com/openfheorg/openfhe-development.git ${{ runner.temp }}/openfhe-src
+          cmake -G Ninja -S ${{ runner.temp }}/openfhe-src -B ${{ runner.temp }}/openfhe-build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=${{ runner.temp }}/openfhe-install \
+            -DBUILD_UNITTESTS=OFF \
+            -DBUILD_EXAMPLES=OFF \
+            -DBUILD_BENCHMARKS=OFF \
+            -DBUILD_EXTRAS=OFF \
+            -DWITH_OPENMP=OFF \
+            -DNATIVE_SIZE=64 \
+            -DBUILD_SHARED=ON
+          cmake --build ${{ runner.temp }}/openfhe-build -j"$(nproc)"
+          cmake --install ${{ runner.temp }}/openfhe-build
+
+      - name: Compile libckks_hal.so and run C++ test suite (15/15)
+        run: |
+          cmake -G Ninja -S engine -B engine/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DOPENFHE_ROOT=${{ runner.temp }}/openfhe-install
+          cmake --build engine/build -j"$(nproc)"
+          LD_LIBRARY_PATH=${{ runner.temp }}/openfhe-install/lib:${PWD}/engine/build ./engine/build/ckks_hal_test
+
+      - name: Install Python dependencies and run pytest suite (21/21)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r webapp/requirements.txt pytest httpx
+          LD_LIBRARY_PATH=${{ runner.temp }}/openfhe-install/lib:${PWD}/engine/build pytest -v webapp/test_webapp.py
+
+      - name: Verify live workstation OS collector and sealed AES-256-GCM keystore CLI
+        run: |
+          LD_LIBRARY_PATH=${{ runner.temp }}/openfhe-install/lib:${PWD}/engine/build python client_agent/agent.py collect
+          LD_LIBRARY_PATH=${{ runner.temp }}/openfhe-install/lib:${PWD}/engine/build python client_agent/agent.py keystore --vault-dir ${{ runner.temp }}/ci-vault --account ci-test
+
+      - name: Verify typographic and clean-room hygiene
+        run: |
+          python - << 'PY'
+          import pathlib, sys
+          for p in pathlib.Path(".").rglob("*"):
+              if not p.is_file() or ".git" in p.parts or "build" in p.parts:
+                  continue
+              if p.suffix in {".so", ".dylib", ".png", ".jpg", ".ico"}:
+                  continue
+              txt = p.read_text(encoding="utf-8", errors="ignore")
+              if "\u2014" in txt:
+                  print(f"Disallowed em-dash found in {p}", file=sys.stderr)
+                  sys.exit(1)
+          print("Clean-room and typographic checks passed.")
+          PY

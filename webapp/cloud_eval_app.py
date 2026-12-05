@@ -14,10 +14,11 @@ import threading
 import time
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from sso_protocol import NativeCkksHalEngine
+from sso_protocol import NativeCkksHalEngine, pack_ckwb_frame, unpack_ckwb_frame
 
 app = FastAPI(
     title="CKKS-HAL-SSO · Blind Cloud Evaluator (Zero-Key)",
@@ -103,3 +104,75 @@ def cloud_eval(req: CloudEvalRequest) -> dict[str, Any]:
     if not res.get("ok"):
         raise HTTPException(status_code=400, detail=res.get("error", "Cloud blind evaluation failed"))
     return res
+
+
+@app.post("/api/cloud/enroll-bin")
+async def cloud_enroll_bin(
+    request: Request,
+    x_user_id: str = Header(..., alias="X-Ckks-User-Id", min_length=1, max_length=64),
+) -> dict[str, Any]:
+    raw_frame = await request.body()
+    try:
+        ct_b64, tag_b64, stats = unpack_ckwb_frame(raw_frame)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Malformed CKWB binary frame: {exc}") from exc
+    with _lock:
+        res = _engine.cloud_store_enrolled(x_user_id, ct_b64, tag_b64)
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error", "Cloud binary enroll failed"))
+    with _lock:
+        _enrolled_meta[x_user_id] = {
+            "ct_base_bytes": res["ct_base_bytes"],
+            "tag_base_bytes": res["tag_base_bytes"],
+            "wire_frame_bytes": stats["wire_frame_bytes"],
+            "updated_at": int(time.time()),
+        }
+    res["wire_frame_bytes"] = stats["wire_frame_bytes"]
+    return res
+
+
+@app.post("/api/cloud/eval-bin")
+async def cloud_eval_bin(
+    request: Request,
+    x_user_id: str = Header(..., alias="X-Ckks-User-Id", min_length=1, max_length=64),
+    x_circuit_mode: Literal["squared_diff", "dot_product"] = Header(default="squared_diff", alias="X-Ckks-Circuit"),
+    x_tamper_mode: Literal[
+        "none",
+        "bitflip_ciphertext",
+        "bitflip_c0",
+        "bitflip_c1",
+        "bitflip_c2",
+        "forge_score_zero",
+        "replay_session",
+        "tamper_tag",
+    ] = Header(default="none", alias="X-Ckks-Tamper"),
+    x_compress: bool = Header(default=False, alias="X-Ckks-Compress"),
+) -> Response:
+    raw_frame = await request.body()
+    try:
+        ct_now_b64, tag_now_b64, _ = unpack_ckwb_frame(raw_frame)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Malformed CKWB binary probe frame: {exc}") from exc
+    with _lock:
+        res = _engine.cloud_eval_wire(
+            user_id=x_user_id,
+            circuit_mode=x_circuit_mode,
+            tamper_mode=x_tamper_mode,
+            ct_now_b64=ct_now_b64,
+            tag_now_b64=tag_now_b64,
+        )
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error", "Cloud binary evaluation failed"))
+    out_frame = pack_ckwb_frame(res["ct_out_b64"], res["tag_out_b64"], compress=x_compress)
+    return Response(
+        content=out_frame,
+        media_type="application/octet-stream",
+        headers={
+            "X-Ckks-Deserialize-Ms": f"{float(res.get('deserialize_ms', 0.0)):.3f}",
+            "X-Ckks-Eval-Ms": f"{float(res.get('server_blind_eval_ms', 0.0)):.3f}",
+            "X-Ckks-Serialize-Ms": f"{float(res.get('serialize_ms', 0.0)):.3f}",
+            "X-Ckks-Tamper-Applied": str(res.get("tamper_mode", "none")),
+            "X-Ckks-Ct-Out-Bytes": str(res.get("ct_out_bytes", 0)),
+            "X-Ckks-Tag-Out-Bytes": str(res.get("tag_out_bytes", 0)),
+        },
+    )

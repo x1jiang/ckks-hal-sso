@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from sso_protocol import CkksHalSsoOrchestrator, scale_for_ckks
+from sso_protocol import CkksHalSsoOrchestrator, pack_ckwb_frame, scale_for_ckks
 
 # Deterministic 5-signal policy-weighted locally collectible context vectors (identical across squared_diff and dot_product)
 DETERMINISTIC_SCENARIO_VECTORS: dict[str, list[float]] = {
@@ -119,6 +119,7 @@ def run_benchmark(
         "attacks": {},
         "unlinkability": {},
         "wire_split_payload": {},
+        "outer_signatures_comparison": {},
         "cloud_check": {},
     }
 
@@ -238,7 +239,7 @@ def run_benchmark(
                 "sd_jwt_issued": res["sd_jwt"] is not None,
             }
 
-    # Wire-split binary payload size check (pre-Base64 bytes)
+    # Wire-split binary CKWB v1 vs JSON Base64 payload size check
     enr_wire = orch.engine.client_enroll_wire("bench.wire", "D_ENROLL_WIRE", scale_for_ckks(baseline_vec))
     orch.engine.cloud_store_enrolled("bench.wire", enr_wire["ct_base_b64"], enr_wire["tag_base_b64"])
     prep_wire = orch.engine.client_prepare_probe_wire(
@@ -247,9 +248,38 @@ def run_benchmark(
     eval_wire = orch.engine.cloud_eval_wire(
         "bench.wire", "squared_diff", "none", prep_wire["ct_now_b64"], prep_wire["tag_now_b64"]
     )
+    ckwb_up = pack_ckwb_frame(prep_wire["ct_now_b64"], prep_wire["tag_now_b64"], compress=False)
+    ckwb_down = pack_ckwb_frame(eval_wire["ct_out_b64"], eval_wire["tag_out_b64"], compress=False)
+    ckwb_zlib_total = len(pack_ckwb_frame(prep_wire["ct_now_b64"], prep_wire["tag_now_b64"], compress=True)) + len(
+        pack_ckwb_frame(eval_wire["ct_out_b64"], eval_wire["tag_out_b64"], compress=True)
+    )
+    json_b64_total = len(
+        json.dumps(
+            {
+                "user_id": "bench.wire",
+                "circuit_mode": "squared_diff",
+                "tamper_mode": "none",
+                "ct_now_b64": prep_wire["ct_now_b64"],
+                "tag_now_b64": prep_wire["tag_now_b64"],
+            },
+            separators=(",", ":"),
+        ).encode("ascii")
+    ) + len(
+        json.dumps(
+            {"ct_out_b64": eval_wire["ct_out_b64"], "tag_out_b64": eval_wire["tag_out_b64"]},
+            separators=(",", ":"),
+        ).encode("ascii")
+    )
+    ckwb_total = len(ckwb_up) + len(ckwb_down)
     report["wire_split_payload"] = {
         "upload_binary_bytes": prep_wire["ct_now_bytes"] + prep_wire["tag_now_bytes"],
         "download_binary_bytes": eval_wire["ct_out_bytes"] + eval_wire["tag_out_bytes"],
+        "upload_ckwb_frame_bytes": len(ckwb_up),
+        "download_ckwb_frame_bytes": len(ckwb_down),
+        "ckwb_total_bytes": ckwb_total,
+        "ckwb_zlib_total_bytes": ckwb_zlib_total,
+        "json_b64_total_bytes": json_b64_total,
+        "ckwb_savings_pct": round((1.0 - ckwb_total / json_b64_total) * 100.0, 2),
         "upload_b64_bytes": len(prep_wire["ct_now_b64"]) + len(prep_wire["tag_now_b64"]),
         "download_b64_bytes": len(eval_wire["ct_out_b64"]) + len(eval_wire["tag_out_b64"]),
         "ct_now_bytes": prep_wire["ct_now_bytes"],
@@ -257,6 +287,32 @@ def run_benchmark(
         "ct_out_bytes": eval_wire["ct_out_bytes"],
         "tag_out_bytes": eval_wire["tag_out_bytes"],
     }
+
+    # Dual-stack Outer Signature comparison: ES256 vs NIST FIPS 204 ML-DSA-65 (30 runs each)
+    for sig_alg in ("ES256", "ML-DSA-65"):
+        e2e_vals = []
+        tok_sizes = {}
+        for _ in range(30):
+            t_s0 = time.perf_counter()
+            r_sig = orch.run_sso_authentication(
+                user_id="dr.chen",
+                rp_id="ehr.healthcenter.example",
+                context_signals=DETERMINISTIC_SCENARIO_VECTORS["normal_shift"],
+                circuit_mode="squared_diff",
+                tamper_mode="none",
+                threshold=0.15,
+                signature_alg=sig_alg,
+            )
+            e2e_vals.append((time.perf_counter() - t_s0) * 1000.0)
+            tok_sizes = r_sig["sso"]["token_sizes_bytes"]
+        report["outer_signatures_comparison"][sig_alg] = {
+            "pq_safe": sig_alg == "ML-DSA-65",
+            "in_process_e2e_ms_mean": round(statistics.mean(e2e_vals), 2),
+            "in_process_e2e_ms_sd": round(statistics.stdev(e2e_vals), 2),
+            "in_process_e2e_ms_median": round(statistics.median(e2e_vals), 2),
+            "token_sizes_bytes": tok_sizes,
+            "total_outer_jws_bytes": sum(tok_sizes.values()),
+        }
 
     # Adversarial evaluation (20 trials per attack x 5 attacks = 100 trials)
     attack_trials = 20

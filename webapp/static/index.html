@@ -56,9 +56,11 @@
         <span class="missions-label">Scenario presets:</span>
         <div class="missions-row">
           <button type="button" class="mission-btn active" data-mission="normal">1. Normal shift</button>
-          <button type="button" class="mission-btn" data-mission="stolen">2. Stolen account (3 AM)</button>
-          <button type="button" class="mission-btn" data-mission="forge">3. Forged cloud Risk = 0</button>
-          <button type="button" class="mission-btn" data-mission="dpop">4. Stolen token (wrong DPoP)</button>
+          <button type="button" class="mission-btn" data-mission="epcs_remote">2. Remote consult on EPCS</button>
+          <button type="button" class="mission-btn" data-mission="stolen">3. Stolen account (3 AM)</button>
+          <button type="button" class="mission-btn" data-mission="forge">4. Forged cloud Risk = 0</button>
+          <button type="button" class="mission-btn" data-mission="dpop">5. Stolen token (wrong DPoP)</button>
+          <button type="button" class="mission-btn" data-mission="pq_mldsa">6. Full PQ (ML-DSA-65)</button>
         </div>
         <p id="mission-hint" class="mission-hint">
           All 5 protocol stages pass and unlock the target portal with a minimal SD-JWT boolean claim.
@@ -275,9 +277,17 @@
               </select>
             </div>
             <div class="mini-field">
-              <label for="inp-threshold">Policy threshold</label>
+              <label for="inp-threshold">Policy threshold (auto-tier)</label>
               <input id="inp-threshold" type="number" step="0.05" value="0.15" />
             </div>
+          </div>
+
+          <div class="mini-field">
+            <label for="sel-sig-alg">Outer token &amp; DPoP signature</label>
+            <select id="sel-sig-alg">
+              <option value="ES256">ES256 (Classical ECDSA P-256)</option>
+              <option value="ML-DSA-65">ML-DSA-65 (NIST FIPS 204 Post-Quantum)</option>
+            </select>
           </div>
 
           <p class="zone-foot" id="cloud-foot">Scores risk blindly on encrypted vectors and outputs a HAL proof.</p>
@@ -329,6 +339,7 @@
           <div class="app-facts">
             <div class="fact-row"><span>HAL gate</span><strong id="fact-hal">-</strong></div>
             <div class="fact-row"><span>OpenFHE decrypt</span><strong id="fact-dec">-</strong></div>
+            <div class="fact-row"><span>Outer signature</span><strong id="fact-sig">ES256</strong></div>
             <div class="fact-row"><span>Pairwise ID</span><code id="fact-sub">-</code></div>
             <div class="fact-row"><span>Shared to portal</span><strong id="fact-claim">SD-JWT boolean only</strong></div>
           </div>
