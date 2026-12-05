@@ -31,10 +31,13 @@ _engine_status = _engine.init(quantum_security=True)
 _enrolled_meta: dict[str, dict[str, Any]] = {}
 
 
+MAX_WIRE_B64_LEN = 12 * 1024 * 1024
+
+
 class CloudEnrollRequest(BaseModel):
     user_id: str = Field(..., min_length=1, max_length=64)
-    ct_base_b64: str = Field(..., min_length=100)
-    tag_base_b64: str = Field(..., min_length=100)
+    ct_base_b64: str = Field(..., min_length=100, max_length=MAX_WIRE_B64_LEN)
+    tag_base_b64: str = Field(..., min_length=100, max_length=MAX_WIRE_B64_LEN)
 
 
 class CloudEvalRequest(BaseModel):
@@ -50,8 +53,8 @@ class CloudEvalRequest(BaseModel):
         "replay_session",
         "tamper_tag",
     ] = "none"
-    ct_now_b64: str = Field(..., min_length=100)
-    tag_now_b64: str = Field(..., min_length=100)
+    ct_now_b64: str = Field(..., min_length=100, max_length=MAX_WIRE_B64_LEN)
+    tag_now_b64: str = Field(..., min_length=100, max_length=MAX_WIRE_B64_LEN)
 
 
 @app.get("/healthz")

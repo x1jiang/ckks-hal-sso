@@ -139,7 +139,7 @@ def post(path, body):
     except urllib.error.HTTPError as e:
         return e.code, json.loads(e.read().decode())
 
-# 1. High-risk stolen_account in SHADOW mode -> code issued with shadow_would_block=True
+# 1. High-risk stolen_account in SHADOW mode (enabled in Step 3.1 via /api/oidc/config) -> code issued with shadow_would_block=True
 s, auth_shadow = post("/oauth2/authorize", {
     "client_id": "entra-eam-pilot",
     "redirect_uri": "http://127.0.0.1:8787/callback",
@@ -147,7 +147,6 @@ s, auth_shadow = post("/oauth2/authorize", {
     "code_challenge_method": "S256",
     "user_id": "dr.chen",
     "probe_scenario": "stolen_account",
-    "enforcement_mode": "shadow",
 })
 print("[Shadow - High Risk]", s, "code_issued:", auth_shadow["ok"], "shadow_would_block:", auth_shadow["shadow_would_block"])
 
@@ -170,7 +169,6 @@ s3, tamper = post("/oauth2/authorize", {
     "user_id": "dr.chen",
     "probe_scenario": "normal_shift",
     "tamper_mode": "bitflip_c1",
-    "enforcement_mode": "shadow",
 })
 print("[Shadow - Tamper c1]", s3, "hal_verified:", tamper["hal_verified"], "decrypt_invoked:", tamper["decrypt_invoked"])
 PY

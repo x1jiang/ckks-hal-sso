@@ -20,26 +20,28 @@ Provides:
 
 from __future__ import annotations
 
+import asyncio
+import copy
 import hashlib
 import html
 import json
+import logging
 import os
 import secrets
 import threading
 import time
 from typing import Any, Literal
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode
 
-from fastapi import APIRouter, Form, Header, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from pydantic import BaseModel, Field, ValidationError
 
 from sso_protocol import (
     CkksHalSsoOrchestrator,
     _P256_A,
     _P256_B,
     _P256_P,
-    _p256_scalar_mul,
     b64url_decode,
     b64url_encode,
     ec_public_key_to_jwk,
@@ -49,6 +51,9 @@ from sso_protocol import (
     sign_es256_jwt,
     verify_es256_jwt,
 )
+
+logger = logging.getLogger("ckks_hal_sso.oidc")
+MAX_WIRE_B64_LEN = 12 * 1024 * 1024
 
 
 def _p256_decompress(compressed: bytes) -> tuple[int, int]:
@@ -184,8 +189,8 @@ class UpressoBlindEvalRequest(BaseModel):
 
 class CloudEnrollRequest(BaseModel):
     user_id: str = Field(..., min_length=1, max_length=64)
-    ct_base_b64: str = Field(..., min_length=100)
-    tag_base_b64: str = Field(..., min_length=100)
+    ct_base_b64: str = Field(..., min_length=100, max_length=MAX_WIRE_B64_LEN)
+    tag_base_b64: str = Field(..., min_length=100, max_length=MAX_WIRE_B64_LEN)
 
 
 class CloudEvalRequest(BaseModel):
@@ -201,8 +206,8 @@ class CloudEvalRequest(BaseModel):
         "replay_session",
         "tamper_tag",
     ] = "none"
-    ct_now_b64: str = Field(..., min_length=100)
-    tag_now_b64: str = Field(..., min_length=100)
+    ct_now_b64: str = Field(..., min_length=100, max_length=MAX_WIRE_B64_LEN)
+    tag_now_b64: str = Field(..., min_length=100, max_length=MAX_WIRE_B64_LEN)
 
 
 class OidcAndCloudState:
@@ -211,15 +216,15 @@ class OidcAndCloudState:
         self._lock = threading.RLock()
         env_mode = os.getenv("CKKS_HAL_ENFORCEMENT_MODE", "enforce").strip().lower()
         self.enforcement_mode: Literal["enforce", "shadow"] = "shadow" if env_mode == "shadow" else "enforce"
-        self.clients: dict[str, dict[str, Any]] = dict(DEFAULT_OIDC_CLIENTS)
+        self.clients: dict[str, dict[str, Any]] = copy.deepcopy(DEFAULT_OIDC_CLIENTS)
         extra_json = os.getenv("CKKS_HAL_OIDC_CLIENTS_JSON", "").strip()
         if extra_json:
             try:
                 extra = json.loads(extra_json)
                 if isinstance(extra, dict):
                     self.clients.update(extra)
-            except json.JSONDecodeError:
-                pass
+            except json.JSONDecodeError as exc:
+                logger.warning("Ignoring invalid CKKS_HAL_OIDC_CLIENTS_JSON: %s", exc)
         self.auth_codes: dict[str, dict[str, Any]] = {}
         self.access_tokens: dict[str, dict[str, Any]] = {}
         self.shadow_log: list[dict[str, Any]] = []
@@ -235,13 +240,23 @@ class OidcAndCloudState:
                         "category": "OIDC Federated Relying Party",
                     }
 
+    def prune_expired_locked(self, now: int) -> None:
+        if len(self.auth_codes) > 256:
+            self.auth_codes = {k: v for k, v in self.auth_codes.items() if now <= v["expires_at"] and not v["used"]}
+        if len(self.access_tokens) > 512:
+            self.access_tokens = {k: v for k, v in self.access_tokens.items() if now <= v["exp"]}
+
     def issuer_for(self, request: Request) -> str:
         override = os.getenv("CKKS_HAL_ISSUER_URL", "").strip().rstrip("/")
         if override:
             return override
-        proto = request.headers.get("x-forwarded-proto") or request.url.scheme
-        host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
-        return f"{proto}://{host}"
+        raw_proto = (request.headers.get("x-forwarded-proto") or request.url.scheme).split(",")[0].strip().lower()
+        proto = raw_proto if raw_proto in ("http", "https") else "https"
+        raw_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc).split(",")[0].strip()
+        # Reject header-injection characters (whitespace, CRLF, slashes)
+        if not raw_host or any(ch in raw_host for ch in ("\r", "\n", " ", "\t", "/", "@")):
+            raw_host = request.url.netloc
+        return f"{proto}://{raw_host}"
 
     def record_shadow_event(self, event: dict[str, Any]) -> None:
         with self._lock:
@@ -337,7 +352,14 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
             }
 
     @router.post("/api/oidc/config", tags=["OIDC Federation"])
-    def update_oidc_config(req: OidcConfigUpdate) -> dict[str, Any]:
+    def update_oidc_config(
+        req: OidcConfigUpdate,
+        x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+    ) -> dict[str, Any]:
+        expected_admin = os.getenv("CKKS_HAL_ADMIN_TOKEN", "").strip()
+        if expected_admin:
+            if not x_admin_token or not secrets.compare_digest(x_admin_token, expected_admin):
+                raise HTTPException(status_code=403, detail="Invalid or missing X-Admin-Token")
         with state._lock:
             state.enforcement_mode = req.enforcement_mode
             return {"ok": True, "enforcement_mode": state.enforcement_mode}
@@ -453,7 +475,16 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
         if req.redirect_uri not in cfg["redirect_uris"]:
             raise HTTPException(status_code=400, detail="redirect_uri is not registered for this client_id")
 
-        effective_mode = req.enforcement_mode or cfg.get("default_enforcement_mode") or state.enforcement_mode
+        with state._lock:
+            server_mode = cfg.get("default_enforcement_mode") or state.enforcement_mode
+        # Security invariant: an untrusted authorization request may tighten shadow -> enforce,
+        # but may NEVER downgrade a server-configured enforce policy to shadow.
+        if req.enforcement_mode == "shadow" and server_mode == "enforce":
+            raise HTTPException(
+                status_code=403,
+                detail="Cannot downgrade server enforcement_mode from 'enforce' to 'shadow' via authorize request; configure Shadow Mode server-side via /api/oidc/config",
+            )
+        effective_mode = req.enforcement_mode or server_mode
 
         # Support either Phase B workstation-verified attestation OR integrated single-host evaluation
         if req.client_agent_result is not None:
@@ -530,7 +561,9 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
             }
 
         code = f"ckks_code_{secrets.token_urlsafe(24)}"
+        now_ts = int(time.time())
         with state._lock:
+            state.prune_expired_locked(now_ts)
             state.auth_codes[code] = {
                 "client_id": req.client_id,
                 "redirect_uri": req.redirect_uri,
@@ -549,7 +582,7 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
                 "crypto_total_ms": round(crypto_total_ms, 2),
                 "sd_jwt": sd_jwt,
                 "uppresso_pid_rp": req.uppresso_pid_rp,
-                "expires_at": int(time.time()) + 180,
+                "expires_at": now_ts + 180,
                 "used": False,
             }
 
@@ -568,26 +601,42 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
             "crypto_total_ms": round(crypto_total_ms, 2),
         }
 
+    async def _read_urlencoded(request: Request) -> dict[str, str]:
+        raw_body = (await request.body()).decode("utf-8", errors="strict")
+        parsed = parse_qs(raw_body, keep_blank_values=True)
+        return {k: v[0] if v else "" for k, v in parsed.items()}
+
     @router.post("/oauth2/authorize", tags=["OIDC Federation"])
-    async def oauth2_authorize_submit(request: Request) -> JSONResponse:
+    async def oauth2_authorize_submit(request: Request) -> Response:
         ctype = (request.headers.get("content-type") or "").lower()
-        if "application/json" in ctype:
-            raw = await request.json()
-            req = OidcAuthorizeRequest(**raw)
-        else:
-            form = await request.form()
-            req = OidcAuthorizeRequest(
-                client_id=str(form.get("client_id", "redcap-enclave")),
-                redirect_uri=str(form.get("redirect_uri", "http://127.0.0.1:8787/callback")),
-                state=str(form.get("state", "")),
-                nonce=str(form.get("nonce", "")),
-                code_challenge=str(form.get("code_challenge", "A" * 43)),
-                code_challenge_method="S256",
-                scope=str(form.get("scope", "openid profile clinical_risk")),
-                user_id=str(form.get("user_id", "dr.chen")),
-                probe_scenario=str(form.get("probe_scenario", "normal_shift")),
-            )
-        result = _issue_auth_code_core(req)
+        is_form = "application/json" not in ctype
+        try:
+            if not is_form:
+                raw = await request.json()
+                req = OidcAuthorizeRequest(**raw)
+            else:
+                form = await _read_urlencoded(request)
+                raw_challenge = str(form.get("code_challenge") or "").strip()
+                if not raw_challenge:
+                    raw_challenge = "A" * 43  # Interactive browser preview fallback when opened directly
+                req = OidcAuthorizeRequest(
+                    client_id=str(form.get("client_id") or "redcap-enclave"),
+                    redirect_uri=str(form.get("redirect_uri") or "http://127.0.0.1:8787/callback"),
+                    state=str(form.get("state") or ""),
+                    nonce=str(form.get("nonce") or ""),
+                    code_challenge=raw_challenge,
+                    code_challenge_method="S256",
+                    scope=str(form.get("scope") or "openid profile clinical_risk"),
+                    user_id=str(form.get("user_id") or "dr.chen"),
+                    probe_scenario=str(form.get("probe_scenario") or "normal_shift"),
+                )
+        except (ValidationError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid authorization request: {exc}") from exc
+
+        # Run CPU-bound OpenFHE/HAL evaluation off the asyncio event loop
+        result = await asyncio.to_thread(_issue_auth_code_core, req)
+        if is_form and result.get("ok") and result.get("redirect_to"):
+            return RedirectResponse(url=result["redirect_to"], status_code=302)
         status_code = 200 if result.get("ok") else 403
         return JSONResponse(content=result, status_code=status_code)
 
@@ -597,18 +646,21 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
         dpop_header: str | None = Header(default=None, alias="DPoP"),
     ) -> dict[str, Any]:
         ctype = (request.headers.get("content-type") or "").lower()
-        if "application/json" in ctype:
-            raw = await request.json()
-            req = OidcTokenRequest(**raw)
-        else:
-            form = await request.form()
-            req = OidcTokenRequest(
-                grant_type=str(form.get("grant_type", "authorization_code")),
-                code=str(form.get("code", "")),
-                redirect_uri=str(form.get("redirect_uri", "")),
-                client_id=str(form.get("client_id", "")),
-                code_verifier=str(form.get("code_verifier", "")),
-            )
+        try:
+            if "application/json" in ctype:
+                raw = await request.json()
+                req = OidcTokenRequest(**raw)
+            else:
+                form = await _read_urlencoded(request)
+                req = OidcTokenRequest(
+                    grant_type=str(form.get("grant_type") or "authorization_code"),
+                    code=str(form.get("code") or ""),
+                    redirect_uri=str(form.get("redirect_uri") or ""),
+                    client_id=str(form.get("client_id") or ""),
+                    code_verifier=str(form.get("code_verifier") or ""),
+                )
+        except (ValidationError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid token request: {exc}") from exc
 
         now = int(time.time())
         with state._lock:
@@ -700,6 +752,7 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
         )
 
         with state._lock:
+            state.prune_expired_locked(now)
             state.access_tokens[access_token] = {
                 "sub": rec["sub"],
                 "aud": rec["aud"],
@@ -732,16 +785,49 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
         }
 
     @router.get("/oauth2/userinfo", tags=["OIDC Federation"])
-    def oauth2_userinfo(authorization: str | None = Header(default=None, alias="Authorization")) -> dict[str, Any]:
+    def oauth2_userinfo(
+        authorization: str | None = Header(default=None, alias="Authorization"),
+        dpop_header: str | None = Header(default=None, alias="DPoP"),
+    ) -> dict[str, Any]:
         if not authorization:
             raise HTTPException(status_code=401, detail="Missing Authorization header")
         parts = authorization.split(" ", 1)
         if len(parts) != 2 or parts[0] not in ("Bearer", "DPoP"):
             raise HTTPException(status_code=401, detail="Expected Bearer or DPoP token")
-        token = parts[1].strip()
+        scheme, token = parts[0], parts[1].strip()
         ok, _, payload, msg = verify_es256_jwt(token, orchestrator.idp_pub, expected_typ="at+jwt")
         if not ok:
             raise HTTPException(status_code=401, detail=f"Invalid access token: {msg}")
+
+        # RFC 9449 §7: Sender-constrained (cnf.jkt) tokens MUST present DPoP scheme + matching proof + ath
+        expected_jkt = (payload.get("cnf") or {}).get("jkt")
+        if expected_jkt:
+            if scheme != "DPoP" or not dpop_header:
+                raise HTTPException(status_code=401, detail="DPoP-bound access token requires DPoP scheme and DPoP proof header")
+            dpop_parts = dpop_header.split(".")
+            if len(dpop_parts) != 3:
+                raise HTTPException(status_code=401, detail="Malformed DPoP proof header")
+            try:
+                hdr = json.loads(b64url_decode(dpop_parts[0]))
+                pub_jwk = hdr.get("jwk")
+                pub_key = jwk_to_ec_public_key(pub_jwk)
+            except Exception as exc:
+                raise HTTPException(status_code=401, detail=f"Invalid DPoP JWK: {exc}") from exc
+            ok_dpop, _, dpop_pl, dpop_msg = verify_es256_jwt(dpop_header, pub_key, expected_typ="dpop+jwt")
+            if not ok_dpop:
+                raise HTTPException(status_code=401, detail=f"DPoP proof rejected: {dpop_msg}")
+            if dpop_pl.get("htm") != "GET" or not str(dpop_pl.get("htu", "")).endswith("/oauth2/userinfo"):
+                raise HTTPException(status_code=401, detail="DPoP htm/htu binding mismatch for userinfo")
+            expected_ath = b64url_encode(hashlib.sha256(token.encode("ascii")).digest())
+            if not secrets.compare_digest(str(dpop_pl.get("ath", "")), expected_ath):
+                raise HTTPException(status_code=401, detail="DPoP ath access token hash mismatch")
+            if not secrets.compare_digest(jwk_thumbprint(pub_jwk), str(expected_jkt)):
+                raise HTTPException(status_code=401, detail="DPoP key thumbprint does not match cnf.jkt")
+            now = int(time.time())
+            with orchestrator._lock:
+                if not orchestrator._record_and_check_dpop_jti(str(dpop_pl.get("jti", "")), now):
+                    raise HTTPException(status_code=401, detail="Replayed DPoP jti rejected")
+
         with state._lock:
             meta = state.access_tokens.get(token) or {}
         return {

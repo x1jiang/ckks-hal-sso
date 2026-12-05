@@ -264,9 +264,26 @@ class WorkstationAgent:
             idp_pub = jwk_to_ec_public_key(jwks["keys"][0])
             id_token_verified, _, id_token_claims, _ = verify_es256_jwt(token_data["id_token"], idp_pub)
 
+            # Build RFC 9449 §7 DPoP proof for /oauth2/userinfo (includes ath = SHA-256(access_token))
+            userinfo_htu = f"{base_url}/oauth2/userinfo"
+            ath = b64url_encode(hashlib.sha256(token_data["access_token"].encode("ascii")).digest())
+            ui_dpop_jwt = sign_es256_jwt(
+                {"alg": "ES256", "typ": "dpop+jwt", "jwk": self.dpop_jwk},
+                {
+                    "jti": secrets.token_hex(12),
+                    "htm": "GET",
+                    "htu": userinfo_htu,
+                    "ath": ath,
+                    "iat": int(time.time()),
+                },
+                self.dpop_priv,
+            )
             ui_resp = idp_client.get(
                 "/oauth2/userinfo",
-                headers={"Authorization": f"DPoP {token_data['access_token']}"},
+                headers={
+                    "Authorization": f"DPoP {token_data['access_token']}",
+                    "DPoP": ui_dpop_jwt,
+                },
             )
             ui_resp.raise_for_status()
             userinfo_data = ui_resp.json()
@@ -316,18 +333,20 @@ class WorkstationAgent:
 def build_local_daemon_app(cloud_url: str, idp_url: str):
     """Lightweight localhost workstation helper for browser extensions / MDM deployments."""
     from fastapi import FastAPI
-    from pydantic import BaseModel
+    from pydantic import BaseModel, Field
 
     daemon = FastAPI(title="CKKS-HAL-SSO Workstation Agent (Localhost)", version="1.3.0")
     agent = WorkstationAgent(quantum_security=True)
+    enrolled_users: set[str] = set()
 
     class DaemonLoginReq(BaseModel):
         user_id: str = "dr.chen"
         rp_id: str = "redcap.healthcenter.example"
         client_id: str = "redcap-enclave"
         redirect_uri: str = "http://127.0.0.1:8787/callback"
-        probe_signals: list[float] = DEFAULT_NORMAL_PROBE
-        baseline_signals: list[float] = DEFAULT_NORMAL_BASELINE
+        probe_signals: list[float] = Field(default_factory=lambda: list(DEFAULT_NORMAL_PROBE))
+        baseline_signals: list[float] = Field(default_factory=lambda: list(DEFAULT_NORMAL_BASELINE))
+        force_reenroll: bool = False
         circuit_mode: str = "squared_diff"
         tamper_mode: str = "none"
         threshold: float = 0.15
@@ -342,7 +361,9 @@ def build_local_daemon_app(cloud_url: str, idp_url: str):
         with httpx.Client(base_url=cloud_url, timeout=30.0) as cloud_c, httpx.Client(
             base_url=idp_url, timeout=30.0
         ) as idp_c:
-            agent.enroll(user_id=req.user_id, baseline_signals=req.baseline_signals, cloud_client=cloud_c)
+            if req.force_reenroll or req.user_id not in enrolled_users:
+                agent.enroll(user_id=req.user_id, baseline_signals=req.baseline_signals, cloud_client=cloud_c)
+                enrolled_users.add(req.user_id)
             return agent.run_wire_split_oidc_login(
                 user_id=req.user_id,
                 rp_id=req.rp_id,

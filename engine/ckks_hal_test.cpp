@@ -228,6 +228,17 @@ int main() {
         expect_contains(vr, "\"auth_granted\":false", mode);
     }
 
-    std::cout << "\nALL 13 C++ OPENFHE-CKKS + HARDENED HAL + WIRE-SPLIT SECURITY TESTS PASSED!\n";
+    std::cout << "\n=== 14. Wire-Split Malformed Payload Hardening (Degree Mismatch + Trailing Bytes) ===\n";
+    // Passing a degree-2 ciphertext (ct_out_b64) where a fresh degree-1 ciphertext is required must fail
+    auto bad_deg = take(ckks_hal_cloud_store_enrolled("bob_bad_deg", ct_out_b64.c_str(), tag_base_b64.c_str()));
+    std::cout << "Degree mismatch -> " << bad_deg << "\n";
+    expect_contains(bad_deg, "\"ok\":false", "wire_bad_degree");
+    // Trailing garbage bytes appended to a valid payload must fail
+    std::string padded_ct = ct_base_b64 + "AAAA";
+    auto bad_trail = take(ckks_hal_cloud_store_enrolled("bob_bad_trail", padded_ct.c_str(), tag_base_b64.c_str()));
+    std::cout << "Trailing bytes -> " << bad_trail << "\n";
+    expect_contains(bad_trail, "\"ok\":false", "wire_trailing_bytes");
+
+    std::cout << "\nALL 14 C++ OPENFHE-CKKS + HARDENED HAL + WIRE-SPLIT SECURITY TESTS PASSED!\n";
     return 0;
 }

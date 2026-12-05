@@ -190,20 +190,25 @@ std::string base64_encode(const std::vector<uint8_t>& in) {
     return out;
 }
 
+// Maximum serialized wire payload size (~12 MB base64 covers degree-2 ct + eval tag with margin)
+constexpr size_t kMaxWireBase64Len = 12 * 1024 * 1024;
+
 std::vector<uint8_t> base64_decode(const char* b64_c) {
     if (!b64_c) throw std::runtime_error("Null base64 input");
-    static int8_t kDec[256];
-    static bool init = false;
-    if (!init) {
-        std::memset(kDec, -1, sizeof(kDec));
-        for (int c = 'A'; c <= 'Z'; ++c) kDec[c] = static_cast<int8_t>(c - 'A');
-        for (int c = 'a'; c <= 'z'; ++c) kDec[c] = static_cast<int8_t>(c - 'a' + 26);
-        for (int c = '0'; c <= '9'; ++c) kDec[c] = static_cast<int8_t>(c - '0' + 52);
-        kDec[static_cast<unsigned char>('+')] = 62;
-        kDec[static_cast<unsigned char>('/')] = 63;
-        init = true;
-    }
+    static const std::array<int8_t, 256> kDec = []() {
+        std::array<int8_t, 256> tbl{};
+        tbl.fill(-1);
+        for (int c = 'A'; c <= 'Z'; ++c) tbl[static_cast<size_t>(c)] = static_cast<int8_t>(c - 'A');
+        for (int c = 'a'; c <= 'z'; ++c) tbl[static_cast<size_t>(c)] = static_cast<int8_t>(c - 'a' + 26);
+        for (int c = '0'; c <= '9'; ++c) tbl[static_cast<size_t>(c)] = static_cast<int8_t>(c - '0' + 52);
+        tbl[static_cast<size_t>('+')] = 62;
+        tbl[static_cast<size_t>('/')] = 63;
+        return tbl;
+    }();
     size_t len = std::strlen(b64_c);
+    if (len > kMaxWireBase64Len) {
+        throw std::runtime_error("Wire base64 payload exceeds maximum allowed size");
+    }
     std::vector<uint8_t> out;
     out.reserve((len * 3) / 4);
     uint32_t buf = 0;
@@ -261,7 +266,7 @@ std::vector<uint8_t> serialize_ct(const Ciphertext<DCRTPoly>& ct) {
     return buf;
 }
 
-Ciphertext<DCRTPoly> deserialize_ct(const std::vector<uint8_t>& raw) {
+Ciphertext<DCRTPoly> deserialize_ct(const std::vector<uint8_t>& raw, uint32_t expected_polys = 0) {
     WireReader r{raw.data(), raw.size(), 0};
     char magic[4];
     r.read_raw(magic, 4);
@@ -275,6 +280,12 @@ Ciphertext<DCRTPoly> deserialize_ct(const std::vector<uint8_t>& raw) {
     double scale = r.f64();
 
     if (num_polys != 2 && num_polys != 3) throw std::runtime_error("Unsupported ciphertext polynomial count");
+    if (expected_polys != 0 && num_polys != expected_polys) {
+        throw std::runtime_error("Unexpected ciphertext polynomial degree for this wire stage");
+    }
+    if (!std::isfinite(scale) || scale <= 0.0) {
+        throw std::runtime_error("Invalid ciphertext scaling factor");
+    }
     if (ring_dim != g_state.ring_dim || num_limbs != g_state.moduli.size()) {
         throw std::runtime_error("Ciphertext parameters do not match active OpenFHE context");
     }
@@ -298,6 +309,9 @@ Ciphertext<DCRTPoly> deserialize_ct(const std::vector<uint8_t>& raw) {
             }
             elems[p].SetElementAtIndex(j, std::move(tower));
         }
+    }
+    if (r.pos != r.size) {
+        throw std::runtime_error("Unexpected trailing bytes in CKCT wire payload");
     }
     ct->SetElements(std::move(elems));
     ct->SetNoiseScaleDeg(noise_deg);
@@ -350,12 +364,21 @@ HalFreshTag deserialize_fresh_tag(const std::vector<uint8_t>& raw) {
     tag.y1_0.resize(num_limbs);
     tag.y1_1.resize(num_limbs);
     for (uint32_t j = 0; j < num_limbs; ++j) {
+        const uint64_t q = tag.moduli[j];
         for (size_t rep = 0; rep < kParallelReps; ++rep) {
             tag.y1_0[j][rep].resize(tag.ring_dim);
             tag.y1_1[j][rep].resize(tag.ring_dim);
             r.read_raw(tag.y1_0[j][rep].data(), tag.ring_dim * sizeof(uint64_t));
             r.read_raw(tag.y1_1[j][rep].data(), tag.ring_dim * sizeof(uint64_t));
+            for (size_t m = 0; m < tag.ring_dim; ++m) {
+                if (tag.y1_0[j][rep][m] >= q || tag.y1_1[j][rep][m] >= q) {
+                    throw std::runtime_error("Fresh HAL tag coefficient out of RNS limb range");
+                }
+            }
         }
+    }
+    if (r.pos != r.size) {
+        throw std::runtime_error("Unexpected trailing bytes in HFT1 wire payload");
     }
     return tag;
 }
@@ -403,14 +426,23 @@ HalEvalTag deserialize_eval_tag(const std::vector<uint8_t>& raw) {
     tag.z1.resize(num_limbs);
     tag.z2.resize(num_limbs);
     for (uint32_t j = 0; j < num_limbs; ++j) {
+        const uint64_t q = tag.moduli[j];
         for (size_t rep = 0; rep < kParallelReps; ++rep) {
             for (int c = 0; c < 3; ++c) {
                 tag.z1[j][rep][c].resize(tag.ring_dim);
                 tag.z2[j][rep][c].resize(tag.ring_dim);
                 r.read_raw(tag.z1[j][rep][c].data(), tag.ring_dim * sizeof(uint64_t));
                 r.read_raw(tag.z2[j][rep][c].data(), tag.ring_dim * sizeof(uint64_t));
+                for (size_t m = 0; m < tag.ring_dim; ++m) {
+                    if (tag.z1[j][rep][c][m] >= q || tag.z2[j][rep][c][m] >= q) {
+                        throw std::runtime_error("Evaluated HAL tag coefficient out of RNS limb range");
+                    }
+                }
             }
         }
+    }
+    if (r.pos != r.size) {
+        throw std::runtime_error("Unexpected trailing bytes in HET2 wire payload");
     }
     return tag;
 }
@@ -900,7 +932,7 @@ char* ckks_hal_cloud_store_enrolled(const char* user_id_c,
         auto t0 = std::chrono::steady_clock::now();
         auto ct_raw = base64_decode(ct_base_b64_c);
         auto tag_raw = base64_decode(tag_base_b64_c);
-        auto ct_enrolled = deserialize_ct(ct_raw);
+        auto ct_enrolled = deserialize_ct(ct_raw, 2);
         auto tag_enrolled = deserialize_fresh_tag(tag_raw);
         auto t1 = std::chrono::steady_clock::now();
 
@@ -1009,7 +1041,7 @@ char* ckks_hal_cloud_eval_wire(const char* user_id_c,
         auto t0 = std::chrono::steady_clock::now();
         auto ct_now_raw = base64_decode(ct_now_b64_c);
         auto tag_now_raw = base64_decode(tag_now_b64_c);
-        auto ct_probe = deserialize_ct(ct_now_raw);
+        auto ct_probe = deserialize_ct(ct_now_raw, 2);
         auto tag_probe = deserialize_fresh_tag(tag_now_raw);
         auto t1 = std::chrono::steady_clock::now();
 
@@ -1146,7 +1178,7 @@ char* ckks_hal_client_verify_decrypt_wire(const char* user_id_c,
         auto t0 = std::chrono::steady_clock::now();
         auto ct_out_raw = base64_decode(ct_out_b64_c);
         auto tag_out_raw = base64_decode(tag_out_b64_c);
-        auto ct_out = deserialize_ct(ct_out_raw);
+        auto ct_out = deserialize_ct(ct_out_raw, 3);
         auto tag_out = deserialize_eval_tag(tag_out_raw);
         auto t1 = std::chrono::steady_clock::now();
 

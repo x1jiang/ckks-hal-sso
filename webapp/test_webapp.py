@@ -387,10 +387,46 @@ def test_oidc_discovery_jwks_pkce_dpop_and_userinfo():
     )
     assert replay.status_code == 400
 
-    # 7. UserInfo returns minimal-disclosure claims
-    ui = client.get("/oauth2/userinfo", headers={"Authorization": f"DPoP {tj['access_token']}"})
+    # 7. RFC 9449 §7: DPoP-bound access token MUST fail without matching DPoP proof + ath
+    ui_no_dpop = client.get("/oauth2/userinfo", headers={"Authorization": f"DPoP {tj['access_token']}"})
+    assert ui_no_dpop.status_code == 401
+    ui_bearer_downgrade = client.get("/oauth2/userinfo", headers={"Authorization": f"Bearer {tj['access_token']}"})
+    assert ui_bearer_downgrade.status_code == 401
+
+    # Valid RFC 9449 §7 DPoP proof bound to /oauth2/userinfo + ath succeeds
+    ath = b64url_encode(hashlib.sha256(tj["access_token"].encode("ascii")).digest())
+    ui_dpop = sign_es256_jwt(
+        {"alg": "ES256", "typ": "dpop+jwt", "jwk": dpop_jwk},
+        {
+            "jti": secrets.token_hex(12),
+            "htm": "GET",
+            "htu": "http://testserver/oauth2/userinfo",
+            "ath": ath,
+            "iat": int(time.time()),
+        },
+        dpop_priv,
+    )
+    ui = client.get(
+        "/oauth2/userinfo",
+        headers={"Authorization": f"DPoP {tj['access_token']}", "DPoP": ui_dpop},
+    )
     assert ui.status_code == 200
     assert ui.json()["clinical_risk_cleared"] is True
+
+    # 8. Browser HTML form POST /oauth2/authorize with empty code_challenge returns 302 redirect (no 500)
+    form_resp = client.post(
+        "/oauth2/authorize",
+        data={
+            "client_id": "entra-eam-pilot",
+            "redirect_uri": "http://127.0.0.1:8787/callback",
+            "code_challenge": "",
+            "user_id": "dr.chen",
+            "probe_scenario": "normal_shift",
+        },
+        follow_redirects=False,
+    )
+    assert form_resp.status_code == 302
+    assert "code=ckks_code_" in form_resp.headers["location"]
 
 
 def test_oidc_shadow_mode_vs_enforce_and_hal_tamper_invariant():
@@ -418,9 +454,35 @@ def test_oidc_shadow_mode_vs_enforce_and_hal_tamper_invariant():
     assert r_enf.status_code == 403
     assert r_enf.json()["ok"] is False
 
-    # Switch global config to shadow mode
-    cfg = client.post("/api/oidc/config", json={"enforcement_mode": "shadow"})
-    assert cfg.status_code == 200 and cfg.json()["enforcement_mode"] == "shadow"
+    # Security invariant: untrusted caller CANNOT downgrade server enforce -> shadow via authorize body
+    r_downgrade = client.post(
+        "/oauth2/authorize",
+        json={
+            "client_id": "entra-eam-pilot",
+            "redirect_uri": "http://127.0.0.1:8787/callback",
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+            "user_id": "dr.chen",
+            "probe_scenario": "stolen_account",
+            "enforcement_mode": "shadow",
+        },
+    )
+    assert r_downgrade.status_code == 403
+
+    # When CKKS_HAL_ADMIN_TOKEN is set, unauthenticated /api/oidc/config toggle is rejected (403)
+    import os
+
+    os.environ["CKKS_HAL_ADMIN_TOKEN"] = "test-secret-admin-tok"
+    try:
+        assert client.post("/api/oidc/config", json={"enforcement_mode": "shadow"}).status_code == 403
+        cfg = client.post(
+            "/api/oidc/config",
+            headers={"X-Admin-Token": "test-secret-admin-tok"},
+            json={"enforcement_mode": "shadow"},
+        )
+        assert cfg.status_code == 200 and cfg.json()["enforcement_mode"] == "shadow"
+    finally:
+        os.environ.pop("CKKS_HAL_ADMIN_TOKEN", None)
 
     try:
         # Shadow mode allows honest-but-high-risk login while logging shadow_would_block=True
@@ -541,19 +603,22 @@ def test_phase_b_wire_split_workstation_agent_and_zero_key_cloud():
         assert t_res["workstation_verify"]["decrypt_invoked"] is False
         assert t_res["oidc_token_issued"] is False
 
-    # High-risk stolen probe in shadow mode logs shadow_would_block=True while issuing shadow token
-    sh_res = agent.run_wire_split_oidc_login(
-        user_id="wire.clinician",
-        rp_id="redcap.healthcenter.example",
-        client_id="redcap-enclave",
-        redirect_uri="http://127.0.0.1:8787/callback",
-        probe_signals=DEFAULT_STOLEN_PROBE,
-        cloud_client=client,
-        idp_client=client,
-        enforcement_mode="shadow",
-    )
-    assert sh_res["workstation_verify"]["hal_verified"] is True
-    assert sh_res["workstation_verify"]["auth_granted"] is False
-    assert sh_res["oidc_token_issued"] is True
-    assert sh_res["id_token_claims"]["shadow_would_block"] is True
-    assert sh_res["id_token_claims"]["clinical_risk_cleared"] is False
+    # High-risk stolen probe in server-configured shadow mode logs shadow_would_block=True while issuing shadow token
+    client.post("/api/oidc/config", json={"enforcement_mode": "shadow"})
+    try:
+        sh_res = agent.run_wire_split_oidc_login(
+            user_id="wire.clinician",
+            rp_id="redcap.healthcenter.example",
+            client_id="redcap-enclave",
+            redirect_uri="http://127.0.0.1:8787/callback",
+            probe_signals=DEFAULT_STOLEN_PROBE,
+            cloud_client=client,
+            idp_client=client,
+        )
+        assert sh_res["workstation_verify"]["hal_verified"] is True
+        assert sh_res["workstation_verify"]["auth_granted"] is False
+        assert sh_res["oidc_token_issued"] is True
+        assert sh_res["id_token_claims"]["shadow_would_block"] is True
+        assert sh_res["id_token_claims"]["clinical_risk_cleared"] is False
+    finally:
+        client.post("/api/oidc/config", json={"enforcement_mode": "enforce"})
