@@ -322,7 +322,7 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
             "ckks_hal_enforcement_mode": state.enforcement_mode,
             "ckks_hal_security": {
                 "fhe_scheme": "OpenFHE v1.6.1 CKKSRNS (HEStd_128_quantum)",
-                "mac_scheme": "Hardened HAL CF13 (t=3, 294,912 checks over c0,c1,c2, 147-bit PQ)",
+                "mac_scheme": "Hardened HAL CF13 (t=3, 294,912 checks over c0,c1,c2; 147-bit algebraic soundness, 128-bit PQ PRF)",
                 "portal_blinding": "Oblivious NIST P-256 UPPRESSO",
             },
         }

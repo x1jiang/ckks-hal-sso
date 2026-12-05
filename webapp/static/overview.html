@@ -448,7 +448,7 @@
       </svg>
     </div>
     <p class="caption">
-      Instead of storing immutable biometrics, the workstation scales 8 context signals by 1/√8, encrypts them as a <span class="term" tabindex="0" data-gloss="OpenFHE CKKSRNS ciphertext at 128-bit post-quantum RLWE security (N=16,384, log2 Q=110 bits), supporting arithmetic directly on encrypted real numbers.">128-bit post-quantum ciphertext</span>, and signs them with a <span class="term" tabindex="0" data-gloss="Hardened Catalano–Fiore (CF13) homomorphic MAC using 3 parallel RNS keys (147-bit post-quantum soundness).">HAL CF13 MAC</span>.
+      Instead of storing immutable biometrics, the workstation scales 8 context signals by 1/√8, encrypts them as a <span class="term" tabindex="0" data-gloss="OpenFHE CKKSRNS ciphertext at 128-bit post-quantum RLWE security (N=16,384, log2 Q=110 bits), supporting arithmetic directly on encrypted real numbers.">128-bit post-quantum ciphertext</span>, and signs them with a <span class="term" tabindex="0" data-gloss="Hardened Catalano–Fiore (CF13) homomorphic MAC using 3 parallel RNS keys (147-bit algebraic forgery soundness, 128-bit post-quantum PRF security).">HAL CF13 MAC</span>.
     </p>
     <div class="rigor">
       <strong>Parameters:</strong> <code>OpenFHE v1.6.1 CKKSRNS</code> (<code>FIXEDMANUAL</code>), <code>N = 16,384</code>, <code>log₂ Q = 110.0 ≤ 411</code> bits (<code>HEStd_128_quantum</code>). Scaling by <code>1/√8</code> preserves magnitude when all signals drop simultaneously (avoiding ℓ₂ false accepts).
@@ -814,7 +814,7 @@
       <dt>OpenFHE CKKSRNS</dt>
       <dd>Open-source (BSD-2-Clause) approximate homomorphic encryption scheme evaluating real-number risk formulas directly on 128-bit post-quantum RLWE ciphertexts.</dd>
       <dt>HAL CF13 (t = 3)</dt>
-      <dd>Hardened Catalano–Fiore homomorphic MAC using three parallel RNS keys per limb, providing 147-bit post-quantum soundness over exact depth-1 quadratic evaluations.</dd>
+      <dd>Hardened Catalano–Fiore homomorphic MAC using three parallel RNS keys per limb, providing 147-bit algebraic forgery soundness (128-bit post-quantum PRF security) over exact depth-1 quadratic evaluations.</dd>
       <dt>Verify-Before-Decrypt</dt>
       <dd>Client-side invariant requiring full constant-time HAL verification prior to calling <code>OpenFHE::Decrypt</code>, guaranteeing evaluation integrity against forged, corrupted, or replayed ciphertexts.</dd>
       <dt>RFC 9449 DPoP</dt>

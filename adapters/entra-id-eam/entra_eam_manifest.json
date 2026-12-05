@@ -8,7 +8,7 @@
       "enforcementMode": "shadow",
       "conditionalAccessScope": "Opt-in pilot security group (e.g., Clinical Informatics / Research Enclave)",
       "targetApps": ["REDCap", "OMOP / Clinical Research Portal"],
-      "expectedOutcome": "Scores logins under 128-bit PQ CKKS + 147-bit HAL CF13 (~41 ms) and logs shadow drift to /api/oidc/shadow-log without blocking clinicians."
+      "expectedOutcome": "Scores logins under 128-bit PQ CKKS + Hardened HAL CF13 (147-bit algebraic soundness, 128-bit PQ PRF; ~41 ms) and logs shadow drift to /api/oidc/shadow-log without blocking clinicians."
     },
     "phase2_enforce_high_risk": {
       "enforcementMode": "enforce",
