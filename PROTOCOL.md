@@ -13,7 +13,7 @@ In a hospital where clinicians roam across shared bedside terminals, workstation
 **Healthcare CKKS-HAL-SSO** addresses all three with post-quantum encrypted evaluation and algebraic integrity verification:
 
 - **OpenFHE v1.6.1 `CKKSRNS` (BSD-2-Clause):** Evaluates encrypted 8-signal clinical context risk scoring (`squared_diff` risk deviation or `dot_product` weighted trust) at $\ge 128$-bit quantum security ($N = 16384$, $\log_2 Q = 110 \le 411$). The clinician's encrypted baseline `ct_base` is stored centrally in the cloud risk store, while the clinician's smartcard or hardware passkey holds only compact cryptographic keys.
-- **Hardened HAL `CF13` (MIT):** Verifies the algebraic integrity of **all three degree-2 ciphertext polynomials `(c0, c1, c2)`** across `16,384 slots × 2 RNS limbs × 3 parallel keys × 3 polynomials = 294,912` polynomial-coefficient MAC checks (`147`-bit post-quantum soundness) **before** `OpenFHE::Decrypt` is ever invoked.
+- **Hardened HAL `CF13` (MIT):** Verifies the algebraic integrity of **all three degree-2 ciphertext polynomials `(c0, c1, c2)`** across `16,384 slots × 2 RNS limbs × 3 parallel keys × 3 polynomials = 294,912` polynomial-coefficient MAC checks (`147`-bit algebraic forgery soundness $\le 2^{-147}$, backed by a 256-bit `HMAC-SHA256`/`AES-256-CTR` PRF giving `128`-bit post-quantum security overall) **before** `OpenFHE::Decrypt` is ever invoked.
 - **OAuth 2.1 + FAPI 2.0 + RFC 9449 DPoP + Oblivious P-256 UPPRESSO + SD-JWT (RFC 9901):** Hardware-binds every request to the workstation's ES256 DPoP key, blinds the target portal from the IdP using NIST P-256 oblivious scalar multiplication (`P_blind = r · H(rp_id)` so the IdP never receives plaintext `rp_id`), derives unlinkable deterministic pairwise subjects (`sub_pair = unblind(k_uid · P_blind)`), and discloses only `{"clinical_risk_cleared": true}` to the portal.
 
 ### Trust Boundary & Architectural Scope
@@ -55,7 +55,7 @@ Both $\mathbf{b}$ and $\mathbf{x}$ are scaled by $1/\sqrt{8}$ prior to CKKS enco
    - **Oblivious P-256 UPPRESSO:** Client hashes the target relying party onto NIST P-256 ($G_{\mathrm{RP}} = \mathrm{HashToP256}(\mathrm{rp\_id})$), samples fresh random scalar $r \in \mathbb{Z}_n^*$, and transmits **only** the blinded point $P_{\mathrm{blind}} = r \cdot G_{\mathrm{RP}}$ (`PID_RP`) to the IdP.
    - The IdP never receives plaintext `rp_id`. It computes $Q_{\mathrm{blind}} = k_{\mathrm{uid}} \cdot P_{\mathrm{blind}}$ (`sub_blind`) and signs the access token and SD-JWT over `"aud": pid_rp` and `"sub": sub_blind`.
    - The client unblinds $Q_{\mathrm{unblind}} = r^{-1} \cdot Q_{\mathrm{blind}} = k_{\mathrm{uid}} \cdot G_{\mathrm{RP}}$ to recover a deterministic, portal-specific `sub_pair`, and opens `(rp_id, r)` directly to the Relying Party (`r · H(rp_id) == PID_RP`).
-   - Session binding: $D_{\text{session}} = \text{SHA-256}(\text{tenant} \parallel \text{PID\_RP} \parallel \text{jti} \parallel \text{circuit\_hash})$.
+   - Session binding: $D_{\text{session}} = \text{SHA-256}(\text{"CKKS-HAL-SSO-v1|SESSION|"} \parallel \text{tenant} \parallel \text{sub\_blind} \parallel \text{jti} \parallel \text{circuit\_hash})$.
 3. **Step 3 — Blind Cloud Risk Scoring:**
    - The untrusted cloud risk engine runs `EvalSub` + `EvalMultNoRelin` (or `EvalMultNoRelin`) on degree-1 RNS ciphertexts to produce a degree-2 ciphertext `(c0, c1, c2)` plus its homomorphically evaluated HAL `CF13` proof — seeing only pseudorandom RNS polynomials.
 4. **Step 4 — Constant-Time HAL Verify-Before-Decrypt Gate:**
@@ -70,6 +70,6 @@ Both $\mathbf{b}$ and $\mathbf{x}$ are scaled by $1/\sqrt{8}$ prior to CKKS enco
 | Control | Active Implementation | Standard / Regulatory Mapping |
 |---|---|---|
 | RLWE Security | OpenFHE v1.6.1 `CKKSRNS`, $N=16384$, $\log_2 Q = 110$ (`UNIFORM_TERNARY`) | HomomorphicEncryption.org 128-bit Quantum ($\le 411$ bits; 301-bit margin) |
-| Ciphertext Integrity | Hardened HAL `CF13` ($t=3$ parallel RNS keys, `294,912` checks across `(c0,c1,c2)`, $147$-bit PQ soundness) | Verify-Before-Decrypt (protects CKKS evaluation integrity against malicious cloud; raw decryption outputs stay local to sk holder, with calibrated noise flooding required if ever shared externally) |
+| Ciphertext Integrity | Hardened HAL `CF13` ($t=3$ parallel RNS keys, `294,912` checks across `(c0,c1,c2)`, $147$-bit algebraic soundness / $128$-bit PQ PRF) | Verify-Before-Decrypt (protects CKKS evaluation integrity against malicious cloud; raw decryption outputs stay local to sk holder, with calibrated noise flooding required if ever shared externally) |
 | Token Binding | OAuth 2.1 + PKCE `S256` + RFC 9449 `ES256` DPoP | FAPI 2.0 / NIST SP 800-63B sender-constrained tokens (outer ECC queued for `ML-DSA-65`/`SLH-DSA`) |
 | Healthcare Privacy | Encrypted clinical context + Oblivious P-256 UPPRESSO `PID_RP` + SD-JWT | HIPAA `45 CFR 164.312(d)`, DEA EPCS step-up governance, zero staff surveillance |

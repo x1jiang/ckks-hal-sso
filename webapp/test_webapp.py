@@ -373,6 +373,23 @@ def test_oidc_discovery_jwks_pkce_dpop_and_userinfo():
     assert claims["clinical_risk_cleared"] is True
     assert claims["hal_verified"] is True
     assert claims["hipaa_164_312_d"] == "verified"
+    # Verify canonical unlinkable pairwise subject (never raw user_id) and real non-empty RFC 9901 SD-JWT
+    assert claims["sub"].startswith("pair_") and "dr.chen" not in claims["sub"]
+    assert tj["sd_jwt"].startswith("eyJ") and "~" in tj["sd_jwt"]
+
+    # Verify a forged/malformed workstation attestation JWT is rejected fail-closed (401)
+    bad_att = client.post(
+        "/oauth2/authorize",
+        json={
+            "client_id": "redcap-enclave",
+            "redirect_uri": "http://127.0.0.1:8787/callback",
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+            "user_id": "dr.chen",
+            "agent_attestation_jwt": "not.a.validjwt",
+        },
+    )
+    assert bad_att.status_code == 401
 
     # 6. Authorization code replay must fail
     replay = client.post(

@@ -21,7 +21,7 @@
 | Layer | Implementation | Security / Deployment Guarantee |
 |---|---|---|
 | **Encrypted Risk Engine** | OpenFHE v1.6.1 `CKKSRNS` (`FIXEDMANUAL`, `UNIFORM_TERNARY`, $N=16{,}384$, $\log_2 Q = 110 \le 411$) | $\ge 128$-bit post-quantum RLWE confidentiality (301-bit quantum headroom); zero plaintext signals or scores at the cloud |
-| **Verify-Before-Decrypt Gate** | Hardened HAL `CF13` (`engine/hal_cf13.hpp`, $t=3$ parallel RNS keys, `HMAC-SHA256` + `AES-256-CTR`, constant-time verify) | Protects the **integrity of CKKS evaluation** against a malicious evaluator: checks all **294,912** polynomial-coefficient MAC equations (`16,384 slots × 2 limbs × 3 keys × 3 degree-2 polys (c₀, c₁, c₂)`) with forgery bound $\le 2^{-147}$, blocking 1-bit tampering on `c₀`/`c₁`/`c₂`, forged `Risk = 0.00`, and session replay (`0/100` forged decrypts). Separately, raw approximate decryption outputs stay strictly on the secret-key holder's workstation (never shared with cloud or portals; calibrated noise flooding is required if decrypted outputs are ever shared externally to prevent `IND-CPA^D` leakage) |
+| **Verify-Before-Decrypt Gate** | Hardened HAL `CF13` (`engine/hal_cf13.hpp`, $t=3$ parallel RNS keys, `HMAC-SHA256` + `AES-256-CTR`, constant-time verify) | Protects the **integrity of CKKS evaluation** against a malicious evaluator: checks all **294,912** polynomial-coefficient MAC equations (`16,384 slots × 2 limbs × 3 keys × 3 degree-2 polys (c₀, c₁, c₂)`) with **147-bit algebraic forgery soundness** ($\le 2^{-147}$) backed by a 256-bit symmetric PRF (**128-bit post-quantum** under Grover search), blocking 1-bit tampering on `c₀`/`c₁`/`c₂`, forged `Risk = 0.00`, and session replay (`0/100` forged decrypts). Separately, raw approximate decryption outputs stay strictly on the secret-key holder's workstation (calibrated noise flooding required if ever shared externally to prevent `IND-CPA^D` leakage) |
 | **Drop-In OIDC & Shadow Mode** | `webapp/oidc_provider.py` (`/.well-known/openid-configuration`, `/oauth2/authorize`, `/oauth2/token`, `/oauth2/jwks.json`, `/oauth2/userinfo`) + `adapters/` | Connects directly to **Microsoft Entra ID EAM**, **Keycloak**, or **REDCap/JupyterHub** with zero app changes; **Shadow Mode** (`CKKS_HAL_ENFORCEMENT_MODE=shadow`) logs risk drift for 30-day pilots without clinician lockouts while still blocking active HAL tampering before decryption |
 | **True Client–Cloud Wire Split** | `client_agent/agent.py` + `webapp/cloud_eval_app.py` + `docker-compose.split.yml` | Keeps `sk_CKKS`, `sk_HAL`, DPoP key, and P-256 blinding scalar `r` strictly in the workstation process; stateless cloud evaluator holds **zero secret keys** (`cloud_holds_secret_keys: false`) |
 | **Portal-Blind Federation** | Oblivious NIST P-256 UPPRESSO (`P_blind = r · H(rp_id)`, `Q_blind = k_uid · P_blind`) + RFC 9449 DPoP + RFC 9901 SD-JWT | IdP never receives plaintext `rp_id`; deterministic unlinkable `sub_pair` per portal (`4/4` unlinkable); portal receives only `{clinical_risk_cleared: true}` |
@@ -31,7 +31,7 @@
 ## Verified Benchmarks
 
 - **Local Post-Quantum (`n = 50`, Apple Silicon M-series):** `37.45 ± 1.61 ms` native C++ (`38.10 ± 1.64 ms` single-host API, `p95 = 39.48 ms`).
-- **Cloud Run Post-Quantum (`n = 5`, 2 vCPU):** `41.43 ± 1.66 ms` (`4.66 ms` encrypt+auth, `16.05 ms` blind cloud eval, `13.54 ms` HAL verify, `4.98 ms` decrypt).
+- **Cloud Run Post-Quantum (`n = 5`, 2 vCPU):** `41.43 ± 1.66 ms` (`5.95 ms` encrypt, `5.40 ms` HAL auth, `9.58 ms` blind cloud eval, `13.54 ms` HAL verify, `6.96 ms` decrypt).
 - **3-Process OS-Isolated Wire Split (Workstation Agent ↔ Zero-Key Cloud ↔ OIDC IdP over HTTP):** `~37.3 ms` crypto compute / `~132 ms` full end-to-end HTTP including Base64 RNS serialization (`2.00 MiB` upload, `5.25 MiB` download) + OIDC PKCE + DPoP + JWKS verification.
 - **Numerical Fidelity:** `< 5 × 10⁻⁷` absolute error against plaintext `squared_diff` and `dot_product`.
 - **Adversarial Defense:** `100 / 100` attacks blocked with `0 / 100` calls to `OpenFHE::Decrypt` across `bitflip_c0`, `bitflip_c1`, `bitflip_c2`, `forge_score_zero`, `replay_session`, `tamper_tag`, and `forged_dpop`.
@@ -45,7 +45,7 @@ ckks_hal_sso/
 ├── engine/
 │   ├── hal_cf13.hpp               # Hardened HAL CF13 (CSPRNG, HMAC-SHA256/AES-256-CTR, CT verify across c0,c1,c2)
 │   ├── ckks_hal_engine.cpp        # OpenFHE v1.6.1 CKKSRNS + HAL C-ABI + compact RNS-NTT binary wire codec
-│   ├── ckks_hal_test.cpp          # 13 C++ cryptographic, adversarial, and wire-split unit tests
+│   ├── ckks_hal_test.cpp          # 14 C++ cryptographic, adversarial, and wire-split unit tests
 │   └── CMakeLists.txt             # Build configuration for libckks_hal + ckks_hal_test
 ├── webapp/
 │   ├── app.py                     # FastAPI workbench + OIDC Provider + HSTS/security middleware
@@ -90,7 +90,7 @@ python client_agent/agent.py demo \
   --idp-url http://127.0.0.1:8080
 ```
 
-### 3. Native C++ (`13/13`) & Python (`16/16`) Tests
+### 3. Native C++ (`14/14`) & Python (`16/16`) Tests
 ```bash
 cmake -S engine -B engine/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/path/to/openfhe-install
 cmake --build engine/build

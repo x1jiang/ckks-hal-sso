@@ -151,15 +151,20 @@ class WorkstationAgent:
         q_blind = _p256_decompress(b64url_decode(up_data["q_blind_b64u"]))
         r_inv = pow(r_blind, _P256_N - 2, _P256_N)
         q_unblind = _p256_scalar_mul(r_inv, q_blind)
-        sub_pair = f"pair_{hashlib.sha256(p256_compress(q_unblind)).hexdigest()[:24]}"
+        sub_pair = "pair_" + b64url_encode(hashlib.sha256(p256_compress(q_unblind)).digest()[:18])
         # Verify RP opening invariant locally: r * H(rp_id) == P_blind and r * Q_unblind == Q_blind
         rp_opening_ok = (_p256_scalar_mul(r_blind, g_rp) == p_blind) and (_p256_scalar_mul(r_blind, q_unblind) == q_blind)
 
-        # Step 2: Workstation encrypts live 8-signal context & authenticates HAL tag bound to session
-        jti_session = secrets.token_hex(12)
+        # Step 2: Workstation encrypts live 8-signal context & authenticates HAL tag bound to session (Equation 4)
+        jti_session = "jti_" + secrets.token_hex(12)
+        circuit_hash = hashlib.sha256(
+            f"OPENFHE-CKKS-MODE-A|{circuit_mode}|dim={len(probe_signals)}".encode("utf-8")
+        ).hexdigest()[:24]
         d_session = hashlib.sha256(
-            f"wire_split|{up_data['uppresso_pid_rp']}|{jti_session}|{circuit_mode}".encode("utf-8")
-        ).hexdigest()[:32]
+            f"CKKS-HAL-SSO-v1|SESSION|org.healthcenter.clinical-sso|{up_data['sub_blind']}|{jti_session}|{circuit_hash}".encode(
+                "utf-8"
+            )
+        ).hexdigest()
         scaled_probe = scale_for_ckks(validate_context_vec(probe_signals))
         prep = self.engine.client_prepare_probe_wire(user_id, d_session, scaled_probe)
         if not prep.get("ok"):
@@ -205,6 +210,27 @@ class WorkstationAgent:
         nonce = secrets.token_urlsafe(16)
         state_val = secrets.token_urlsafe(12)
 
+        # Sign hardware-bound ES256 workstation attestation JWT (binds HAL verify result to workstation DPoP key & PKCE challenge)
+        now_att = int(time.time())
+        agent_attestation_jwt = sign_es256_jwt(
+            {"alg": "ES256", "typ": "ckks-hal-attest+jwt", "jwk": self.dpop_jwk},
+            {
+                "jti": secrets.token_hex(12),
+                "iat": now_att,
+                "exp": now_att + 120,
+                "user_id": user_id,
+                "code_challenge": code_challenge,
+                "uppresso_pid_rp": up_data["uppresso_pid_rp"],
+                "uppresso_sub_blind": up_data["sub_blind"],
+                "hal_verified": ver["hal_verified"],
+                "decrypt_invoked": ver["decrypt_invoked"],
+                "auth_granted": ver["auth_granted"],
+                "hal_total_checks": ver["hal_total_checks"],
+                "total_ms": round(crypto_total_ms, 3),
+            },
+            self.dpop_priv,
+        )
+
         auth_payload = {
             "client_id": client_id,
             "redirect_uri": redirect_uri,
@@ -220,13 +246,7 @@ class WorkstationAgent:
             "enforcement_mode": enforcement_mode,
             "uppresso_pid_rp": up_data["uppresso_pid_rp"],
             "uppresso_sub_blind": up_data["sub_blind"],
-            "client_agent_result": {
-                "hal_verified": ver["hal_verified"],
-                "decrypt_invoked": ver["decrypt_invoked"],
-                "auth_granted": ver["auth_granted"],
-                "hal_total_checks": ver["hal_total_checks"],
-                "total_ms": crypto_total_ms,
-            },
+            "agent_attestation_jwt": agent_attestation_jwt,
         }
         auth_resp = idp_client.post("/oauth2/authorize", json=auth_payload)
         auth_data = auth_resp.json()

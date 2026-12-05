@@ -743,7 +743,7 @@
       </div>
       <div class="lattice-card">
         <h4>3. Cryptographic Diversity (Non-Lattice Integrity)</h4>
-        <p>Preventing forged <code>Risk = 0.00</code> logins does <strong>not</strong> depend on lattice, RSA, or ECC hardness. Hardened HAL <code>CF13</code> (<code>t = 3</code>) gets its 147-bit soundness from finite-field polynomial algebra plus <code>AES-256-CTR</code> / <code>HMAC-SHA256</code> across all 3 degree-2 ciphertext polynomials <code>(c₀, c₁, c₂)</code>.</p>
+        <p>Preventing forged <code>Risk = 0.00</code> logins does <strong>not</strong> depend on lattice, RSA, or ECC hardness. Hardened HAL <code>CF13</code> (<code>t = 3</code>) gets its 147-bit algebraic forgery bound from finite-field polynomial identity testing and its 128-bit post-quantum PRF security from 256-bit <code>AES-256-CTR</code> / <code>HMAC-SHA256</code> across all 3 degree-2 polynomials <code>(c₀, c₁, c₂)</code>.</p>
       </div>
       <div class="lattice-card">
         <h4>4. Honest Production Scope (Outer ECC Migration)</h4>

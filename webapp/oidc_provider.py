@@ -168,8 +168,8 @@ class OidcAuthorizeRequest(BaseModel):
     ] = "none"
     threshold: float = 0.15
     enforcement_mode: Literal["enforce", "shadow"] | None = None
-    # Optional Phase B workstation-verified attestation (from standalone client_agent)
-    client_agent_result: dict[str, Any] | None = None
+    # Optional Phase B signed workstation attestation JWT (typ="ckks-hal-attest+jwt", ES256 DPoP-key bound)
+    agent_attestation_jwt: str | None = None
     uppresso_pid_rp: str | None = None
     uppresso_sub_blind: str | None = None
 
@@ -401,7 +401,8 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
 
         q_blind, sub_blind = orchestrator._idp_blind_pairwise_eval(req.user_id, p_blind)
         q_blind_b64u = b64url_encode(p256_compress(q_blind))
-        pid_rp = f"pid_rp_{hashlib.sha256(raw_pt).hexdigest()[:16]}"
+        # Canonical compressed P-256 point format matching sso_protocol._client_blind_rp
+        pid_rp = "pid_" + b64url_encode(raw_pt)
         return {
             "ok": True,
             "user_id": req.user_id,
@@ -486,15 +487,45 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
             )
         effective_mode = req.enforcement_mode or server_mode
 
-        # Support either Phase B workstation-verified attestation OR integrated single-host evaluation
-        if req.client_agent_result is not None:
-            agent = req.client_agent_result
-            hal_verified = bool(agent.get("hal_verified"))
-            decrypt_invoked = bool(agent.get("decrypt_invoked"))
-            risk_cleared = bool(agent.get("auth_granted")) and hal_verified
-            crypto_total_ms = float(agent.get("total_ms", 0.0))
-            sub_value = req.uppresso_sub_blind or f"pair_agent_{hashlib.sha256((req.user_id + '|' + cfg['rp_id']).encode()).hexdigest()[:20]}"
-            aud_value = req.uppresso_pid_rp or req.client_id
+        # Support either Phase B signed workstation attestation JWT OR integrated single-host evaluation
+        required_dpop_jkt: str | None = None
+        if req.agent_attestation_jwt is not None:
+            parts = req.agent_attestation_jwt.split(".")
+            if len(parts) != 3:
+                raise HTTPException(status_code=401, detail="Malformed agent_attestation_jwt")
+            try:
+                att_hdr = json.loads(b64url_decode(parts[0]))
+                att_jwk = att_hdr.get("jwk")
+                att_pub = jwk_to_ec_public_key(att_jwk)
+            except Exception as exc:
+                raise HTTPException(status_code=401, detail=f"Invalid workstation attestation JWK: {exc}") from exc
+            ok_att, _, att_pl, att_msg = verify_es256_jwt(
+                req.agent_attestation_jwt, att_pub, expected_typ="ckks-hal-attest+jwt"
+            )
+            if not ok_att:
+                raise HTTPException(status_code=401, detail=f"Workstation attestation rejected: {att_msg}")
+            if att_pl.get("user_id") != req.user_id or att_pl.get("code_challenge") != req.code_challenge:
+                raise HTTPException(status_code=401, detail="Workstation attestation user_id/code_challenge mismatch")
+            if req.uppresso_pid_rp and att_pl.get("uppresso_pid_rp") != req.uppresso_pid_rp:
+                raise HTTPException(status_code=401, detail="Workstation attestation uppresso_pid_rp mismatch")
+            if req.uppresso_sub_blind and att_pl.get("uppresso_sub_blind") != req.uppresso_sub_blind:
+                raise HTTPException(status_code=401, detail="Workstation attestation uppresso_sub_blind mismatch")
+            now_att = int(time.time())
+            with orchestrator._lock:
+                if not orchestrator._record_and_check_dpop_jti(f"att:{att_pl.get('jti', '')}", now_att):
+                    raise HTTPException(status_code=401, detail="Replayed workstation attestation jti rejected")
+            # Bind authorization code to the exact workstation ES256 key that signed the HAL attestation
+            required_dpop_jkt = jwk_thumbprint(att_jwk)
+            hal_verified = bool(att_pl.get("hal_verified"))
+            decrypt_invoked = bool(att_pl.get("decrypt_invoked"))
+            risk_cleared = bool(att_pl.get("auth_granted")) and hal_verified
+            crypto_total_ms = float(att_pl.get("total_ms", 0.0))
+            sub_value = str(
+                req.uppresso_sub_blind
+                or att_pl.get("uppresso_sub_blind")
+                or f"pair_{b64url_encode(hashlib.sha256((req.user_id + '|' + cfg['rp_id']).encode()).digest()[:18])}"
+            )
+            aud_value = str(req.uppresso_pid_rp or att_pl.get("uppresso_pid_rp") or req.client_id)
             sd_jwt = ""
             raw_decision = "SSO_AUTHENTICATED" if risk_cleared else ("BLOCKED_AT_HAL_VERIFY" if not hal_verified else "REJECTED_HIGH_RISK")
             wire_split_used = True
@@ -515,9 +546,12 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
             raw_decision = str(res.get("decision") or res.get("outcome") or "REJECTED_HIGH_RISK")
             risk_cleared = raw_decision == "SSO_AUTHENTICATED"
             crypto_total_ms = float((crypto.get("timings_ms") or {}).get("total", 0.0))
-            sub_value = str(sso.get("uppresso_pairwise_sub") or f"pair_{req.user_id}")
+            # Use canonical unlinkable pairwise_sub from oblivious P-256 UPPRESSO (never raw user_id)
+            sub_value = str(sso.get("pairwise_sub") or sso.get("uppresso_blinded_sub") or "")
+            if not sub_value:
+                raise HTTPException(status_code=500, detail="Failed to derive pairwise UPPRESSO subject")
             aud_value = req.client_id
-            sd_jwt = str(sso.get("sd_jwt_compact") or "")
+            sd_jwt = str((res.get("sd_jwt") or {}).get("token") or "")
             wire_split_used = False
 
         # CRITICAL SECURITY INVARIANT:
@@ -582,6 +616,7 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
                 "crypto_total_ms": round(crypto_total_ms, 2),
                 "sd_jwt": sd_jwt,
                 "uppresso_pid_rp": req.uppresso_pid_rp,
+                "required_dpop_jkt": required_dpop_jkt,
                 "expires_at": now_ts + 180,
                 "used": False,
             }
@@ -675,8 +710,11 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
             if not secrets.compare_digest(computed_challenge, rec["code_challenge"]):
                 raise HTTPException(status_code=400, detail="PKCE S256 code_verifier mismatch")
 
-            # Optional RFC 9449 DPoP proof verification (upgrades token_type to DPoP with cnf.jkt)
+            # Optional RFC 9449 DPoP proof verification (mandatory when auth code is bound to a workstation attestation key)
             dpop_jkt: str | None = None
+            required_jkt = rec.get("required_dpop_jkt")
+            if required_jkt and not dpop_header:
+                raise HTTPException(status_code=401, detail="DPoP proof matching workstation attestation key is required")
             if dpop_header:
                 parts = dpop_header.split(".")
                 if len(parts) != 3:
@@ -697,6 +735,8 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
                     if not orchestrator._record_and_check_dpop_jti(dpop_jti, now):
                         raise HTTPException(status_code=401, detail="Replayed DPoP jti rejected")
                 dpop_jkt = jwk_thumbprint(pub_jwk)
+                if required_jkt and not secrets.compare_digest(dpop_jkt, str(required_jkt)):
+                    raise HTTPException(status_code=401, detail="DPoP key does not match workstation attestation key")
 
             rec["used"] = True
 
