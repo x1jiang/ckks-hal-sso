@@ -50,7 +50,7 @@ function getActiveUser() {
   return state.status.users.find((u) => u.user_id === uid) || state.status.users[0] || null;
 }
 
-/* ---- Tangible 8-Signal Clinical Context Sliders ---- */
+/* ---- Tangible 5-Signal Policy-Weighted Clinical Context Sliders ---- */
 function renderSignalSliders(baseline, current) {
   const grid = $("signals-grid");
   const meta = state.signalMeta || [];
@@ -60,11 +60,12 @@ function renderSignalSliders(baseline, current) {
   if (grid.childElementCount !== count) {
     clearNode(grid);
     for (let i = 0; i < count; i++) {
-      const m = meta[i] || { key: `s${i}`, label: `Signal ${i + 1}`, low_hint: "Low", high_hint: "High" };
+      const m = meta[i] || { key: `s${i}`, label: `Signal ${i + 1}`, weight: 0.2, low_hint: "Low", high_hint: "High" };
+      const wPct = m.weight ? `${Math.round(m.weight * 100)}%` : "";
       const row = el("div", "sig-row");
       const top = el("div", "sig-top");
-      const name = el("span", "sig-name", m.label);
-      name.title = `${m.label}: 0% (${m.low_hint}) to 100% (${m.high_hint})`;
+      const name = el("span", "sig-name", wPct ? `${m.label} (${wPct})` : m.label);
+      name.title = `${m.label}${wPct ? ` [policy weight ${wPct}]` : ""}: 0% (${m.low_hint}) to 100% (${m.high_hint})`;
       const val = el("span", "sig-val", `${Math.round(current[i] * 100)}%`);
       val.id = `sig-val-${i}`;
       top.appendChild(name);
@@ -188,7 +189,7 @@ function renderHeTable(eng) {
     ["Ring dimension", `N = ${eng.ring_dimension.toLocaleString()}`, "Power-of-two cyclotomic ring", "Pass", "st-pass"],
     ["Ciphertext modulus", `${eng.total_log2_q.toFixed(0)} bits (${limbStr})`, `<= ${eng.he_std_max_log2_q_classic} bits classical / <= ${eng.he_std_max_log2_q_quantum} bits quantum`, eng.meets_he_std_128_quantum ? "Pass (128-bit quantum)" : "Pass (128-bit classical)", "st-pass"],
     ["HAL CF13 integrity", `${eng.hal_soundness_bits.toFixed(0)}-bit soundness (t = ${eng.hal_parallel_reps} keys)`, ">= 128-bit forgery bound + Verify-Before-Decrypt", "Pass (128-bit PQ)", "st-pass"],
-    ["HIPAA & Zero-Trust SSO", "Encrypted 8-signal context + SD-JWT boolean", "45 CFR 164.312(d) authentication + DEA EPCS / zero staff surveillance", "Aligned", "st-pass"],
+    ["HIPAA & Zero-Trust SSO", "Encrypted 5-signal context + SD-JWT boolean", "45 CFR 164.312(d) authentication + DEA EPCS / zero staff surveillance", "Aligned", "st-pass"],
   ];
 
   const tbody = el("tbody");
@@ -308,7 +309,7 @@ const MISSIONS = {
     attack: "none",
     circuit: "squared_diff",
     threshold: 0.15,
-    hint: "Off-campus IP + 3 AM off-shift + bulk chart scraping: watch blind cloud math stay honest (HAL passes Step 4) and policy deny EPCS at Step 5.",
+    hint: "Off-campus IP + unmanaged host + expired MFA + 3 AM off-hours: watch blind cloud math stay honest (HAL passes Step 4) and policy trigger step-up MFA at Step 5.",
   },
   forge: {
     user: "dr.chen",
@@ -487,9 +488,9 @@ function renderStep(step) {
   $("app-card-name").textContent = sso.rp_name;
   $("gauge-rail").classList.toggle("trust-mode", (c && c.circuit_mode === "dot_product") || $("sel-circuit").value === "dot_product");
 
-  const sigSummary = vecs && vecs.signals
-    ? `wifi=${Math.round(vecs.signals[0].current * 100)}%, shift=${Math.round(vecs.signals[1].current * 100)}%, pace=${Math.round(vecs.signals[4].current * 100)}%`
-    : "8 signals";
+  const sigSummary = vecs && vecs.signals && vecs.signals.length >= 5
+    ? `wifi=${Math.round(vecs.signals[0].current * 100)}%, mdm=${Math.round(vecs.signals[1].current * 100)}%, mfa=${Math.round(vecs.signals[2].current * 100)}%, key=${Math.round(vecs.signals[4].current * 100)}%`
+    : "5 signals";
 
   // Step-specific narration + explicit UI-to-Protocol trace + progressive reveal
   if (clamped === 1) {
@@ -501,10 +502,10 @@ function renderStep(step) {
 
     const encMs = c ? `${c.timings_ms.client_ckks_encrypt.toFixed(1)} ms` : "pending DPoP";
     const halMs = c ? `${c.timings_ms.client_hal_auth.toFixed(1)} ms` : "pending DPoP";
-    wtTitle.textContent = "Step 1 of 5: Encrypt 8 clinical context signals & sign HAL tag on workstation";
+    wtTitle.textContent = "Step 1 of 5: Encrypt 5 weighted local workstation signals & sign HAL tag";
     wtBody.textContent =
-      `The UI collects ${sso.display_name}'s 8 live workstation signals (${sigSummary}), scales them into [0, 1], encrypts them locally with OpenFHE 128-bit CKKS (${encMs}), ` +
-      `and signs an algebraic HAL CF13 tag (${halMs}). Neither the cloud risk vendor nor the IdP ever sees raw ward Wi-Fi, shift times, or chart velocity.`;
+      `The UI collects ${sso.display_name}'s 5 local workstation signals (${sigSummary}), scales each by sqrt(w_i), encrypts them locally with OpenFHE 128-bit CKKS (${encMs}), ` +
+      `and signs an algebraic HAL CF13 tag (${halMs}). Neither the cloud risk vendor nor the IdP ever sees raw ward Wi-Fi, MDM posture, MFA state, or shift hours.`;
 
     setTrace(
       `Zone 1 sliders [${sigSummary}, ...] -> POST /api/sso/login`,
@@ -512,7 +513,7 @@ function renderStep(step) {
       `Zone 1 live sliders + white baseline ticks + Latency bar (Encrypt / HAL sign)`
     );
 
-    $("device-foot").textContent = `Encrypted 8 clinical signals (${encMs}) + HAL tag (${halMs}). Keys stay on workstation.`;
+    $("device-foot").textContent = `Encrypted 5 weighted local signals (${encMs}) + HAL tag (${halMs}). Keys stay on workstation.`;
     $("cipher-hex").className = "cipher-hex";
     $("cipher-hex").textContent = "Waiting for Step 3 (blind cloud risk scoring)...";
     $("cipher-deg").textContent = "Standby";
@@ -721,20 +722,20 @@ function renderStep(step) {
       $("fact-claim").textContent = "clinical_risk_cleared: true";
     } else {
       nar.classList.add("state-warn");
-      wtTitle.textContent = `Step 5 of 5: Decrypted high risk, ${sso.rp_name} access denied`;
+      wtTitle.textContent = `Step 5 of 5: Elevated risk detected, step-up MFA required for ${sso.rp_name}`;
       wtBody.textContent =
-        `Cloud math was honest (HAL passed), and OpenFHE decrypted score ${c.ckks_decrypted_score.toFixed(4)} vs. policy threshold ${c.threshold}. ` +
-        `Because context drift exceeded policy (e.g., off-campus IP, off-shift, or abnormal chart velocity), no SD-JWT was issued and step-up verification is required.`;
+        `Cloud math was honest (HAL passed), and OpenFHE decrypted weighted score ${c.ckks_decrypted_score.toFixed(4)} vs. silent-SSO threshold ${c.threshold}. ` +
+        `Because workstation drift exceeded policy (e.g., unmanaged MDM, off-campus IP, expired MFA, or missing hardware key), silent SSO paused and step-up MFA is required.`;
       setTrace(
         `Zone 2 Policy threshold=${c.threshold} vs. decrypted score ${c.ckks_decrypted_score.toFixed(4)}`,
-        `OpenFHE::Decrypt (${c.timings_ms.client_ckks_decrypt.toFixed(1)} ms) -> policy failed -> no SD-JWT`,
-        `Zone 3 amber warning + needle past threshold + audit row "High risk blocked"`,
+        `OpenFHE::Decrypt (${c.timings_ms.client_ckks_decrypt.toFixed(1)} ms) -> threshold exceeded -> step-up MFA`,
+        `Zone 3 amber warning + needle past threshold + audit row "Step-up MFA"`,
         "state-warn"
       );
 
       $("lock-stage").className = "lock-stage warn";
-      $("verdict-title").textContent = "Blocked: high clinical risk";
-      $("verdict-sub").textContent = "Context drift exceeded policy threshold";
+      $("verdict-title").textContent = "Step-up MFA required";
+      $("verdict-sub").textContent = "Weighted context drift exceeded silent-SSO threshold";
       $("fact-dec").textContent = `Decrypted (${c.timings_ms.client_ckks_decrypt.toFixed(1)} ms)`;
       $("fact-claim").textContent = "Denied (step-up required)";
     }
@@ -937,8 +938,8 @@ async function enrollNewUser() {
     $("enroll-feedback").textContent = "Enter a clinician ID first.";
     return;
   }
-  // Generate realistic 8-signal normal shift baseline in [0.82, 0.98]
-  const vec = Array.from({ length: 8 }, () => Number((0.82 + Math.random() * 0.16).toFixed(2)));
+  // Generate realistic 5-signal normal shift baseline in [0.82, 0.98]
+  const vec = Array.from({ length: 5 }, () => Number((0.82 + Math.random() * 0.16).toFixed(2)));
   $("enroll-feedback").textContent = "Generating OpenFHE CKKS keypair and HAL tag...";
   try {
     const data = await fetchJsonSafe("/api/enroll", {

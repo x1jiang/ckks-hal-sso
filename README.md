@@ -7,7 +7,7 @@
 [![Testing Tutorial](https://img.shields.io/badge/Step--by--Step-Testing%20Tutorial-2563eb)](TESTING_TUTORIAL.md)
 [![License: MIT / BSD-2-Clause](https://img.shields.io/badge/License-MIT%20%2F%20BSD--2--Clause-blue.svg)](LICENSE)
 
-`CKKS-HAL-SSO` is an end-to-end C++17/20 and Python implementation of verifiable, post-quantum encrypted Zero-Trust Single Sign-On designed for hospital and academic health center workflows. It scores continuous 8-signal clinical workstation risk on an untrusted cloud without exposing plaintext clinician telemetry, verifies every polynomial component `(c₀, c₁, c₂)` of the returned ciphertext **before** decryption is ever invoked, and drops directly into existing enterprise SSO ecosystems via standard **OAuth 2.1 / OIDC**, **Shadow Mode**, and a **physically separated workstation-to-cloud wire split**.
+`CKKS-HAL-SSO` is an end-to-end C++17/20 and Python implementation of verifiable, post-quantum encrypted Zero-Trust Single Sign-On designed for hospital and academic health center workflows. It scores five policy-weighted, locally collectible clinical workstation signals at login time (`t = 0`: ward Wi-Fi/VPN, managed MDM, MFA assurance/freshness, clinical hours, and hardware key/TLS) on an untrusted cloud without exposing plaintext clinician telemetry, verifies every polynomial component `(c₀, c₁, c₂)` of the returned ciphertext **before** decryption is ever invoked, and drops directly into existing enterprise SSO ecosystems via standard **OAuth 2.1 / OIDC**, **Shadow Mode**, and a **physically separated workstation-to-cloud wire split**.
 
 - **Live interactive workbench:** https://ckkssso.cloud.run/
 - **Visual simplified explanation:** https://ckkssso.cloud.run/overview
@@ -34,8 +34,8 @@ Like NIST FIPS 203 (`ML-KEM`) and FIPS 204 (`ML-DSA`), ciphertext confidentialit
 
 - **Deployed `CKKSRNS` parameters remain safe today:** The new quasi-polynomial quantum algorithms target structured lattices only asymptotically with **galactic concrete cost** (`> 2^1000` quantum operations on deployed parameter sizes) and yield **zero classical speedup** and **zero quantum speedup against unstructured plain LWE**. Our depth-1 `UNIFORM_TERNARY` engine (`N = 16,384`, `log₂ Q = 110 ≤ 411`) maintains a 301-bit quantum modulus margin.
 - **Login integrity has zero lattice dependence:** Even if structured RLWE confidentiality were ever weakened, an attacker still cannot forge `Risk = 0.00` approvals; Hardened HAL `CF13` relies solely on finite-field polynomial identity testing (`147`-bit algebraic soundness) and 256-bit symmetric `AES-256-CTR` / `HMAC-SHA256` masking (`128`-bit PQ PRF).
-- **Unstructured plain-LWE crypto-agility path:** Because `CKKS-HAL-SSO` evaluates only a depth-1 sum of 8 quadratic terms, its confidentiality backend uniquely admits an **unstructured plain-LWE fallback** (encrypting each of the 8 signals as $c_i \in \mathbb{Z}_q^{n+1}$ and summing the eight outer products on the cloud into one degree-2 tensor $C_{\mathrm{out}} = \sum_{i=0}^{7} (c_i - b_i) \otimes (c_i - b_i) \in \mathbb{Z}_q^{(n+1)\times(n+1)}$ without relinearization, ~8–16 MB) while retaining exact degree-2 HAL `CF13` MAC verification over $\mathbb{Z}_q$, eliminating all ring/ideal-lattice structure if long-term risk ever warranted it.
-- **Outer federation migration (Dec 3, 2026 joint vendor statement):** Standard `ES256` DPoP/SD-JWT signatures and NIST `P-256` oblivious UPPRESSO remain queued for NIST FIPS 204 (`ML-DSA-65`), stateless hash-based FIPS 205 (`SLH-DSA`), and PQ-OPRF migration ahead of 2027/2030 PQC timelines.
+- **Unstructured plain-LWE crypto-agility path:** Because `CKKS-HAL-SSO` evaluates only a depth-1 sum of 5 weighted quadratic terms, its confidentiality backend uniquely admits an **unstructured plain-LWE fallback** (encrypting each of the 5 weighted signals as $c_i \in \mathbb{Z}_q^{n+1}$ and summing the five outer products on the cloud into one degree-2 tensor $C_{\mathrm{out}} = \sum_{i=0}^{4} (c_i - b_i) \otimes (c_i - b_i) \in \mathbb{Z}_q^{(n+1)\times(n+1)}$ without relinearization, ~8–16 MB) while retaining exact degree-2 HAL `CF13` MAC verification over $\mathbb{Z}_q$, eliminating all ring/ideal-lattice structure if long-term risk ever warranted it.
+- **Outer federation migration (Dec 3 & Dec 5, 2026 PQC statements):** Standard `ES256` DPoP/SD-JWT signatures and NIST `P-256` oblivious UPPRESSO remain queued for NIST FIPS 204 (`ML-DSA-65`), stateless hash-based FIPS 205 (`SLH-DSA`), and PQ-OPRF migration ahead of H1 2027/2030 PQC timelines (accelerated further by the December 5, 2026 [Anthropic/OpenAI joint cryptography statement](https://www.anthropic.com/news/joint-statement-cryptography) targeting classical internet cryptography while confirming NIST PQC standards are unaffected).
 
 ---
 
@@ -44,7 +44,7 @@ Like NIST FIPS 203 (`ML-KEM`) and FIPS 204 (`ML-DSA`), ciphertext confidentialit
 - **Local Post-Quantum (`n = 50`, Apple Silicon M-series):** `37.45 ± 1.61 ms` native C++ compute (`38.10 ± 1.64 ms` in-process Python orchestration, `p95 = 39.48 ms`).
 - **Cloud Run Post-Quantum (`n = 5`, 2 vCPU warm boosted):** `41.43 ± 1.66 ms` native C++ compute (`5.95 ms` encrypt, `5.40 ms` HAL auth, `9.58 ms` blind cloud eval, `13.54 ms` HAL verify, `6.96 ms` decrypt; reproducible live via `python webapp/bench_jamia_paper.py --cloud-url https://ckkssso.cloud.run`).
 - **3-Process OS-Isolated Wire Split (Workstation Agent ↔ Zero-Key Cloud ↔ OIDC IdP over HTTP):** `~37.3 ms` crypto compute / `~132 ms` full end-to-end HTTP, transferring `2.10 MB` (`2.00 MiB`) binary upload (`2.80 MB` Base64) and `5.51 MB` (`5.25 MiB`) binary download (`7.34 MB` Base64) + OIDC PKCE + DPoP + JWKS verification.
-- **Numerical Fidelity:** `≤ 7.10 × 10⁻¹²` exact absolute error (well below `< 5 × 10⁻⁷`) against deterministic plaintext `squared_diff` and `dot_product` (`bench_jamia_paper.py`).
+- **Numerical Fidelity:** `≤ 8.49 × 10⁻¹²` exact absolute error (well below `< 5 × 10⁻⁷`) against deterministic plaintext `squared_diff` and `dot_product` across the 5 weighted local workstation signals (`bench_jamia_paper.py`).
 - **Adversarial Defense:** `100 / 100` attacks blocked with `0 / 100` calls to `OpenFHE::Decrypt` across `bitflip_c0`, `bitflip_c1`, `bitflip_c2`, `forge_score_zero`, `replay_session`, `tamper_tag`, and `forged_dpop`, plus C++ Test 15 blocking spoofed CKCT wire decoding metadata (`noise_deg`/`level`/`slots`/`scale`) pinned to the local OpenFHE template.
 
 ---
@@ -63,11 +63,12 @@ ckks_hal_sso/
 │   ├── oidc_provider.py           # OAuth 2.1/OIDC Discovery, JWKS, PKCE S256, DPoP, Shadow Mode, /api/cloud/*
 │   ├── cloud_eval_app.py          # Standalone zero-key blind cloud evaluator (ZERO secret keys in RAM)
 │   ├── sso_protocol.py            # OAuth 2.1, PKCE S256, RFC 9449 DPoP, Oblivious P-256 UPPRESSO, SD-JWT
-│   ├── test_webapp.py             # 16 end-to-end API, tamper (c0/c1/c2), OIDC, Shadow Mode & wire-split tests
+│   ├── test_webapp.py             # 18 end-to-end API, tamper (c0/c1/c2), OIDC, Shadow Mode, OS collector & policy tests
 │   ├── bench_jamia_paper.py       # Reproducible benchmark & adversarial evaluation suite
 │   └── static/                    # Interactive workbench (index.html) and simplified guide (overview.html)
 ├── client_agent/
-│   └── agent.py                   # Standalone workstation agent (CLI + localhost daemon; keeps all keys local)
+│   ├── collectors.py              # Cross-platform local OS collector for all 5 t=0 workstation signals
+│   └── agent.py                   # Standalone workstation agent (CLI + live collect + localhost daemon)
 ├── adapters/
 │   ├── entra-id-eam/              # Microsoft Entra ID External Authentication Method (EAM) pilot kit
 │   ├── keycloak-spi/              # Keycloak OIDC Identity Broker import config for research enclaves
@@ -95,13 +96,16 @@ Open http://127.0.0.1:8080 (workbench), `/overview` (simplified guide), or `/.we
 # Launch zero-key cloud evaluator (:8081) + OIDC IdP broker (:8080)
 docker compose -f docker-compose.split.yml up --build -d
 
+# Inspect the 5 real local workstation signals collected from your OS at t = 0
+python client_agent/agent.py collect
+
 # Run the standalone workstation agent (sk_CKKS and sk_HAL never leave your machine)
-python client_agent/agent.py demo \
+python client_agent/agent.py demo --live-signals \
   --cloud-url http://127.0.0.1:8081 \
   --idp-url http://127.0.0.1:8080
 ```
 
-### 3. Native C++ (`15/15`) & Python (`16/16`) Tests
+### 3. Native C++ (`15/15`) & Python (`18/18`) Tests
 ```bash
 cmake -S engine -B engine/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/path/to/openfhe-install
 cmake --build engine/build

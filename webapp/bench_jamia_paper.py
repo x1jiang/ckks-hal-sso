@@ -19,11 +19,11 @@ from typing import Any
 
 from sso_protocol import CkksHalSsoOrchestrator, scale_for_ckks
 
-# Deterministic 8-signal context vectors (identical across squared_diff and dot_product)
+# Deterministic 5-signal policy-weighted locally collectible context vectors (identical across squared_diff and dot_product)
 DETERMINISTIC_SCENARIO_VECTORS: dict[str, list[float]] = {
-    "normal_shift": [0.95, 0.94, 0.98, 0.93, 0.94, 0.95, 0.91, 0.97],
-    "remote_consult": [0.52, 0.85, 0.95, 0.25, 0.88, 0.35, 0.72, 0.92],
-    "stolen_account": [0.08, 0.12, 0.22, 0.05, 0.10, 0.08, 0.16, 0.28],
+    "normal_shift": [0.95, 0.98, 0.93, 0.91, 0.97],
+    "remote_consult": [0.52, 0.95, 0.35, 0.70, 0.92],
+    "stolen_account": [0.08, 0.22, 0.05, 0.16, 0.28],
 }
 
 
@@ -176,7 +176,7 @@ def run_benchmark(
             enr = orch.enroll_user(
                 f"bench.user{i}",
                 f"Bench User {i}",
-                [0.95, 0.92, 0.97, 0.90, 0.93, 0.94, 0.89, 0.96],
+                [0.95, 0.97, 0.90, 0.89, 0.96],
             )
             t = enr["telemetry"]
             enroll_keygen.append(t["keygen_ms"])

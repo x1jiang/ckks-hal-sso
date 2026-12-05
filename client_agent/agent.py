@@ -45,10 +45,15 @@ from sso_protocol import (  # noqa: E402
 )
 from oidc_provider import _p256_decompress  # noqa: E402
 
+try:
+    from client_agent.collectors import collect_live_workstation_signals
+except ImportError:
+    from collectors import collect_live_workstation_signals  # type: ignore[no-redef]
 
-DEFAULT_NORMAL_BASELINE = [0.96, 0.94, 0.98, 0.92, 0.94, 0.95, 0.90, 0.97]
-DEFAULT_NORMAL_PROBE = [0.95, 0.94, 0.98, 0.93, 0.94, 0.95, 0.91, 0.97]
-DEFAULT_STOLEN_PROBE = [0.08, 0.12, 0.22, 0.05, 0.10, 0.08, 0.16, 0.28]
+
+DEFAULT_NORMAL_BASELINE = [0.96, 0.98, 0.92, 0.90, 0.97]
+DEFAULT_NORMAL_PROBE = [0.95, 0.98, 0.93, 0.91, 0.97]
+DEFAULT_STOLEN_PROBE = [0.08, 0.22, 0.05, 0.16, 0.28]
 
 
 class WorkstationAgent:
@@ -155,7 +160,7 @@ class WorkstationAgent:
         # Verify RP opening invariant locally: r * H(rp_id) == P_blind and r * Q_unblind == Q_blind
         rp_opening_ok = (_p256_scalar_mul(r_blind, g_rp) == p_blind) and (_p256_scalar_mul(r_blind, q_unblind) == q_blind)
 
-        # Step 2: Workstation encrypts live 8-signal context & authenticates HAL tag bound to session (Equation 4)
+        # Step 2: Workstation encrypts live 5-signal weighted context & authenticates HAL tag bound to session (Equation 4)
         jti_session = "jti_" + secrets.token_hex(12)
         circuit_hash = hashlib.sha256(
             f"OPENFHE-CKKS-MODE-A|{circuit_mode}|dim={len(probe_signals)}".encode("utf-8")
@@ -380,6 +385,11 @@ def build_local_daemon_app(cloud_url: str, idp_url: str):
     def healthz() -> dict[str, Any]:
         return {"ok": True, "role": "workstation_agent", "holds_secret_keys_locally": True}
 
+    @daemon.get("/agent/signals")
+    def agent_signals() -> dict[str, Any]:
+        """Collect all 5 real local OS workstation signals at t = 0 (never sent plaintext to cloud)."""
+        return collect_live_workstation_signals(dpop_key_present=True)
+
     @daemon.post("/agent/login")
     def agent_login(req: DaemonLoginReq) -> dict[str, Any]:
         with httpx.Client(base_url=cloud_url, timeout=30.0) as cloud_c, httpx.Client(
@@ -409,6 +419,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="CKKS-HAL-SSO Standalone Workstation Agent")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
+    collect_p = sub.add_parser("collect", help="Probe and print the 5 live local OS workstation signals (t = 0)")
+    collect_p.add_argument("--no-dpop", action="store_true", help="Simulate missing local DPoP hardware key")
+
     demo_p = sub.add_parser("demo", help="Run a live wire-split enroll + OIDC login against cloud + IdP servers")
     demo_p.add_argument("--cloud-url", default="http://127.0.0.1:8081")
     demo_p.add_argument("--idp-url", default="http://127.0.0.1:8080")
@@ -417,6 +430,11 @@ def main() -> None:
     demo_p.add_argument("--client-id", default="redcap-enclave")
     demo_p.add_argument("--tamper", default="none")
     demo_p.add_argument("--mode", default=None, choices=[None, "enforce", "shadow"])
+    demo_p.add_argument(
+        "--live-signals",
+        action="store_true",
+        help="Collect all 5 signals live from this workstation OS instead of using synthetic preset vectors",
+    )
 
     serve_p = sub.add_parser("serve", help="Run localhost workstation daemon for browser extensions / MDM")
     serve_p.add_argument("--host", default="127.0.0.1")
@@ -425,24 +443,32 @@ def main() -> None:
     serve_p.add_argument("--idp-url", default="http://127.0.0.1:8080")
 
     args = parser.parse_args()
-    if args.cmd == "demo":
+    if args.cmd == "collect":
+        print(json.dumps(collect_live_workstation_signals(dpop_key_present=not args.no_dpop), indent=2))
+    elif args.cmd == "demo":
         agent = WorkstationAgent(quantum_security=True)
+        live_snap = collect_live_workstation_signals(dpop_key_present=True) if args.live_signals else None
+        base_vec = live_snap["vector"] if live_snap else DEFAULT_NORMAL_BASELINE
+        probe_vec = collect_live_workstation_signals(dpop_key_present=True)["vector"] if args.live_signals else DEFAULT_NORMAL_PROBE
         with httpx.Client(base_url=args.cloud_url, timeout=30.0) as cloud_c, httpx.Client(
             base_url=args.idp_url, timeout=30.0
         ) as idp_c:
-            enr = agent.enroll(user_id=args.user, baseline_signals=DEFAULT_NORMAL_BASELINE, cloud_client=cloud_c)
+            enr = agent.enroll(user_id=args.user, baseline_signals=base_vec, cloud_client=cloud_c)
             res = agent.run_wire_split_oidc_login(
                 user_id=args.user,
                 rp_id=args.rp,
                 client_id=args.client_id,
                 redirect_uri="http://127.0.0.1:8787/callback",
-                probe_signals=DEFAULT_NORMAL_PROBE,
+                probe_signals=probe_vec,
                 cloud_client=cloud_c,
                 idp_client=idp_c,
                 tamper_mode=args.tamper,
                 enforcement_mode=args.mode,
             )
-        print(json.dumps({"enroll": enr, "login": res}, indent=2))
+        out: dict[str, Any] = {"enroll": enr, "login": res}
+        if live_snap:
+            out["live_os_telemetry"] = live_snap
+        print(json.dumps(out, indent=2))
     elif args.cmd == "serve":
         import uvicorn
 

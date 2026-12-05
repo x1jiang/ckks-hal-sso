@@ -1,9 +1,10 @@
 """
 CKKS-HAL-SSO Protocol Layer (Zero-Trust Clinical Context Risk SSO):
   - Bridges Python FastAPI to the native C++ OpenFHE v1.6.1 CKKSRNS + Hardened HAL CF13 engine
-  - Encrypts tangible 8-signal clinical context vectors (ward Wi-Fi, shift match, device posture,
-    workstation badge proximity, chart-lookup pace, campus geofence, clinical hours, hardware session health)
-    so an external cloud risk engine computes risk scores blindly without surveilling clinician behavior
+  - Encrypts 5 policy-weighted locally collectible workstation context signals at login time
+    (Ward Wi-Fi/VPN, Managed MDM/disk encryption, MFA assurance/freshness, Clinical hours,
+    Hardware key/TLS) so an external cloud risk engine computes risk scores blindly without
+    surveilling clinician behavior
   - Implements OAuth 2.1 + OIDC + FAPI 2.0 (PKCE S256, ES256 DPoP sender-constrained JWTs per RFC 9449)
   - Implements UPPRESSO / POIDC privacy-preserving pairwise sub_pair & blinded RP identifiers (PID_RP)
   - Issues minimal-disclosure SD-JWT assertions (RFC 9901 style) only after HAL Verify + CKKS Decrypt
@@ -39,58 +40,46 @@ EVALUATOR_AUD = "https://risk-evaluator.healthcenter.example"
 EVALUATOR_HTU = "https://risk-evaluator.healthcenter.example/ckks-eval"
 DPOP_MAX_CLOCK_SKEW_SEC = 120
 
-CLINICAL_CONTEXT_SIGNALS: list[dict[str, str]] = [
+CLINICAL_CONTEXT_SIGNALS: list[dict[str, Any]] = [
     {
         "key": "ward_wifi",
-        "label": "Ward Wi-Fi",
+        "label": "Ward Wi-Fi / VPN",
+        "weight": 0.18,
         "low_hint": "Unknown external IP",
         "high_hint": "Verified clinical VLAN",
     },
     {
-        "key": "shift_schedule",
-        "label": "Active shift",
-        "low_hint": "Off-shift (3 AM)",
-        "high_hint": "On-duty roster match",
-    },
-    {
         "key": "device_posture",
-        "label": "Managed device",
+        "label": "Managed MDM",
+        "weight": 0.26,
         "low_hint": "Unmanaged laptop",
-        "high_hint": "MDM encrypted host",
+        "high_hint": "MDM + disk encrypted",
     },
     {
-        "key": "badge_proximity",
-        "label": "Badge tap",
-        "low_hint": "No physical badge",
-        "high_hint": "PIV / NFC badge present",
-    },
-    {
-        "key": "chart_velocity",
-        "label": "Chart pace",
-        "low_hint": "Bulk scraping spike",
-        "high_hint": "Normal rounding pace",
-    },
-    {
-        "key": "geo_campus",
-        "label": "Campus geofence",
-        "low_hint": "Out-of-region login",
-        "high_hint": "Expected clinic building",
+        "key": "mfa_freshness",
+        "label": "MFA assurance",
+        "weight": 0.20,
+        "low_hint": "No recent MFA / expired",
+        "high_hint": "Passkey / Push / Badge (SMS fallback)",
     },
     {
         "key": "time_window",
         "label": "Clinical hours",
-        "low_hint": "Unusual hour drift",
+        "weight": 0.12,
+        "low_hint": "Off-hours (3 AM)",
         "high_hint": "Normal care hours",
     },
     {
         "key": "session_hygiene",
-        "label": "Hardware key",
+        "label": "Hardware key / TLS",
+        "weight": 0.24,
         "low_hint": "Suspicious proxy",
         "high_hint": "Hardware-bound DPoP",
     },
 ]
 
 CONTEXT_DIM = len(CLINICAL_CONTEXT_SIGNALS)
+SIGNAL_WEIGHTS: tuple[float, ...] = tuple(float(s["weight"]) for s in CLINICAL_CONTEXT_SIGNALS)
 SCENARIO_ALIASES: dict[str, str] = {
     "normal_shift": "normal_shift",
     "remote_consult": "remote_consult",
@@ -302,8 +291,11 @@ def validate_context_vec(vec: list[float]) -> list[float]:
 
 
 def scale_for_ckks(raw_vec: list[float]) -> list[float]:
-    """Scale [0, 1]^d by 1/sqrt(d) so squared_diff is mean squared risk in [0, 1]
-    and dot_product is mean weighted trust score in [0, 1]."""
+    """Scale [0, 1]^d by sqrt(w_i) (default policy weights sum to 1.0) so squared_diff computes
+    weighted risk sum_i w_i (x_i - b_i)^2 in [0, 1] and dot_product computes weighted trust
+    sum_i w_i x_i b_i in [0, 1] with zero change to the depth-1 OpenFHE CKKS / HAL CF13 circuit."""
+    if len(raw_vec) == len(SIGNAL_WEIGHTS):
+        return [v * math.sqrt(w) for v, w in zip(raw_vec, SIGNAL_WEIGHTS)]
     inv_sqrt_d = 1.0 / math.sqrt(len(raw_vec))
     return [v * inv_sqrt_d for v in raw_vec]
 
@@ -582,16 +574,16 @@ class CkksHalSsoOrchestrator:
             self.users.clear()
             self.audit_log.clear()
             self._seen_dpop_jtis.clear()
-            # 8-signal normal shift baselines in [0.0, 1.0]
+            # 5-signal locally collectible normal shift baselines in [0.0, 1.0]
             self.enroll_user(
                 user_id="dr.chen",
                 display_name="Dr. Elena Chen, MD (Cardiology)",
-                embedding=[0.96, 0.94, 0.98, 0.92, 0.94, 0.95, 0.90, 0.97],
+                embedding=[0.96, 0.98, 0.92, 0.90, 0.97],
             )
             self.enroll_user(
                 user_id="dr.patel",
                 display_name="Dr. Raj Patel, PhD (Clinical Research)",
-                embedding=[0.88, 0.90, 0.96, 0.84, 0.92, 0.88, 0.86, 0.96],
+                embedding=[0.88, 0.96, 0.85, 0.86, 0.96],
             )
             return dict(self.engine_status)
 
@@ -673,11 +665,11 @@ class CkksHalSsoOrchestrator:
                 for v in baseline
             ]
         if canonical == "remote_consult":
-            # Clinician on hospital VPN off-ward, managed device, no physical badge tap
-            template = [0.46, 0.80, 0.90, 0.25, 0.86, 0.38, 0.78, 0.92]
+            # Managed laptop on hospital VPN off-ward: VPN Wi-Fi (0.52), compliant MDM (0.95), stale/SMS MFA (0.35), evening (0.70), DPoP key (0.92)
+            template = [0.52, 0.95, 0.35, 0.70, 0.92]
             return [round(template[i % len(template)], 3) for i in range(d)]
-        # stolen_account: off-campus IP, 3 AM off-shift, unmanaged laptop, no badge, rapid chart scraping
-        template = [0.08, 0.12, 0.22, 0.05, 0.10, 0.08, 0.16, 0.28]
+        # stolen_account: external IP, unmanaged host, no MFA, 3 AM off-hours, untrusted proxy
+        template = [0.08, 0.22, 0.05, 0.16, 0.28]
         return [round(template[i % len(template)], 3) for i in range(d)]
 
     def run_sso_authentication(
@@ -852,6 +844,7 @@ class CkksHalSsoOrchestrator:
                     {
                         "key": CLINICAL_CONTEXT_SIGNALS[i]["key"] if i < CONTEXT_DIM else f"f{i}",
                         "label": CLINICAL_CONTEXT_SIGNALS[i]["label"] if i < CONTEXT_DIM else f"Signal {i+1}",
+                        "weight": CLINICAL_CONTEXT_SIGNALS[i]["weight"] if i < CONTEXT_DIM else round(1.0 / len(user.baseline_raw), 4),
                         "baseline": round(user.baseline_raw[i], 3),
                         "current": round(probe_raw[i], 3),
                         "delta": round(abs(probe_raw[i] - user.baseline_raw[i]), 3),
@@ -914,7 +907,7 @@ class CkksHalSsoOrchestrator:
                 stage_stopped = "client_threshold_check"
                 outcome_reason = (
                     f"HAL integrity passed & CKKS decrypted score={crypto_res['ckks_decrypted_score']:.4f}, "
-                    f"which failed the Zero-Trust clinical risk threshold ({threshold:.3f})."
+                    f"exceeding the silent-SSO threshold ({threshold:.3f}); step-up MFA required."
                 )
             else:
                 outcome = "SSO_AUTHENTICATED"

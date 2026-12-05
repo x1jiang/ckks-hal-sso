@@ -366,52 +366,40 @@
   <section class="step" id="step-2">
     <div class="step-head">
       <span class="step-num">2</span>
-      <h2>Encrypt Eight Non-Biometric Workstation Signals</h2>
+      <h2>Encrypt Five Local Workstation Signals (t = 0)</h2>
     </div>
     <div class="anim">
-      <svg viewBox="0 0 840 295" role="img" aria-label="Eight workstation signals encrypted under OpenFHE CKKS with a HAL CF13 tag">
+      <svg viewBox="0 0 840 295" role="img" aria-label="Five locally collectible workstation signals encrypted under OpenFHE CKKS with a HAL CF13 tag">
         <g>
           <rect x="14" y="16" width="276" height="262" rx="14" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.6"/>
-          <text x="30" y="42" font-size="13.5" font-weight="700" fill="#0f172a">8 Context Signals (x ∈ [0, 1]⁸)</text>
+          <text x="30" y="42" font-size="13.2" font-weight="700" fill="#0f172a">5 Local Signals (x ∈ [0, 1]⁵)</text>
 
-          <rect x="28" y="56" width="118" height="40" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
-          <text x="38" y="73" font-size="11.5" font-weight="700" fill="#0f172a">Ward Wi-Fi</text>
-          <text x="38" y="89" font-size="10.4" fill="#0d7a5f" class="mono">0.96 · VLAN</text>
+          <rect x="28" y="54" width="248" height="36" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+          <text x="40" y="76" font-size="11.5" font-weight="700" fill="#0f172a">Ward Wi-Fi / VPN</text>
+          <text x="264" y="76" text-anchor="end" font-size="10.2" fill="#0d7a5f" class="mono">w=0.18 · OS VLAN</text>
 
-          <rect x="156" y="56" width="118" height="40" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
-          <text x="166" y="73" font-size="11.5" font-weight="700" fill="#0f172a">Active shift</text>
-          <text x="166" y="89" font-size="10.4" fill="#0d7a5f" class="mono">0.94 · roster</text>
+          <rect x="28" y="97" width="248" height="36" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+          <text x="40" y="119" font-size="11.5" font-weight="700" fill="#0f172a">Managed MDM</text>
+          <text x="264" y="119" text-anchor="end" font-size="10.2" fill="#0d7a5f" class="mono">w=0.26 · Disk/MDM</text>
 
-          <rect x="28" y="106" width="118" height="40" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
-          <text x="38" y="123" font-size="11.5" font-weight="700" fill="#0f172a">Managed MDM</text>
-          <text x="38" y="139" font-size="10.4" fill="#0d7a5f" class="mono">0.98 · compliant</text>
+          <rect x="28" y="140" width="248" height="36" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+          <text x="40" y="162" font-size="11.5" font-weight="700" fill="#0f172a">MFA assurance</text>
+          <text x="264" y="162" text-anchor="end" font-size="10.2" fill="#0d7a5f" class="mono">w=0.20 · Push/Key/SMS</text>
 
-          <rect x="156" y="106" width="118" height="40" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
-          <text x="166" y="123" font-size="11.5" font-weight="700" fill="#0f172a">Badge tap</text>
-          <text x="166" y="139" font-size="10.4" fill="#0d7a5f" class="mono">0.92 · NFC/PIV</text>
+          <rect x="28" y="183" width="248" height="36" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+          <text x="40" y="205" font-size="11.5" font-weight="700" fill="#0f172a">Clinical hours</text>
+          <text x="264" y="205" text-anchor="end" font-size="10.2" fill="#0d7a5f" class="mono">w=0.12 · NTP clock</text>
 
-          <rect x="28" y="156" width="118" height="40" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
-          <text x="38" y="173" font-size="11.5" font-weight="700" fill="#0f172a">Chart pace</text>
-          <text x="38" y="189" font-size="10.4" fill="#0d7a5f" class="mono">0.94 · normal</text>
-
-          <rect x="156" y="156" width="118" height="40" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
-          <text x="166" y="173" font-size="11.5" font-weight="700" fill="#0f172a">Geofence</text>
-          <text x="166" y="189" font-size="10.4" fill="#0d7a5f" class="mono">0.95 · on site</text>
-
-          <rect x="28" y="206" width="118" height="40" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
-          <text x="38" y="223" font-size="11.5" font-weight="700" fill="#0f172a">Clinical hours</text>
-          <text x="38" y="239" font-size="10.4" fill="#0d7a5f" class="mono">0.90 · daytime</text>
-
-          <rect x="156" y="206" width="118" height="40" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
-          <text x="166" y="223" font-size="11.5" font-weight="700" fill="#0f172a">Hardware key</text>
-          <text x="166" y="239" font-size="10.4" fill="#0d7a5f" class="mono">0.97 · TLS/key</text>
+          <rect x="28" y="226" width="248" height="36" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+          <text x="40" y="248" font-size="11.5" font-weight="700" fill="#0f172a">Hardware key</text>
+          <text x="264" y="248" text-anchor="end" font-size="10.2" fill="#0d7a5f" class="mono">w=0.24 · TPM/DPoP</text>
         </g>
 
         <g>
           <line x1="296" y1="145" x2="358" y2="145" stroke="#0d7a5f" stroke-width="2.6"/>
           <polygon points="354,139 367,145 354,151" fill="#0d7a5f"/>
           <text x="330" y="131" text-anchor="middle" font-size="11.5" font-weight="700" fill="#065f46">scale</text>
-          <text x="330" y="164" text-anchor="middle" font-size="11.5" fill="#475569" class="mono">1/√8</text>
+          <text x="330" y="164" text-anchor="middle" font-size="11.5" fill="#475569" class="mono">√wᵢ</text>
         </g>
 
         <g>
@@ -448,10 +436,10 @@
       </svg>
     </div>
     <p class="caption">
-      Instead of storing immutable biometrics, the workstation scales 8 context signals by 1/√8, encrypts them as a <span class="term" tabindex="0" data-gloss="OpenFHE CKKSRNS ciphertext at 128-bit post-quantum RLWE security (N=16,384, log2 Q=110 bits), supporting arithmetic directly on encrypted real numbers.">128-bit post-quantum ciphertext</span>, and signs them with a <span class="term" tabindex="0" data-gloss="Hardened Catalano–Fiore (CF13) homomorphic MAC using 3 parallel RNS keys (147-bit algebraic forgery soundness, 128-bit post-quantum PRF security).">HAL CF13 MAC</span>.
+      Instead of storing immutable biometrics or relying on EHR/roster servers before login, the workstation collects 5 real local OS/hardware signals at login time (<code>t = 0</code>), scales each by policy weight <code>√wᵢ</code> (<code>Σwᵢ = 1</code>), encrypts them as a <span class="term" tabindex="0" data-gloss="OpenFHE CKKSRNS ciphertext at 128-bit post-quantum RLWE security (N=16,384, log2 Q=110 bits), supporting arithmetic directly on encrypted real numbers.">128-bit post-quantum ciphertext</span>, and signs them with a <span class="term" tabindex="0" data-gloss="Hardened Catalano–Fiore (CF13) homomorphic MAC using 3 parallel RNS keys (147-bit algebraic forgery soundness, 128-bit post-quantum PRF security).">HAL CF13 MAC</span>.
     </p>
     <div class="rigor">
-      <strong>Parameters:</strong> <code>OpenFHE v1.6.1 CKKSRNS</code> (<code>FIXEDMANUAL</code>), <code>N = 16,384</code>, <code>log₂ Q = 110.0 ≤ 411</code> bits (<code>HEStd_128_quantum</code>). Scaling by <code>1/√8</code> preserves magnitude when all signals drop simultaneously (avoiding ℓ₂ false accepts).
+      <strong>Parameters &amp; policy weighting:</strong> <code>OpenFHE v1.6.1 CKKSRNS</code> (<code>FIXEDMANUAL</code>), <code>N = 16,384</code>, <code>log₂ Q = 110.0 ≤ 411</code> bits (<code>HEStd_128_quantum</code>). Scaling each slot by <code>√wᵢ</code> (<code>w = [0.18, 0.26, 0.20, 0.12, 0.24]</code>) ensures an unscheduled night shift alone (<code>0.077 ≤ 0.10</code>) never locks out an on-call clinician, while an unmanaged laptop (<code>0.250</code>) or missing hardware key (<code>0.226</code>) triggers step-up MFA (Passkey/Push/Badge, or SMS fallback where policy permits). <code>client_agent/collectors.py</code> probes all 5 signals directly from the local OS.
     </div>
   </section>
 
@@ -559,7 +547,7 @@
 
           <rect x="324" y="92" width="220" height="78" rx="10" fill="#ffffff" stroke="#0d7a5f" stroke-width="1.5"/>
           <text x="434" y="114" text-anchor="middle" font-size="12" font-weight="700" fill="#0d7a5f">Depth-1 Quadratic Circuit</text>
-          <text x="434" y="136" text-anchor="middle" font-size="12.5" fill="#0f172a" class="mono">Risk = (1/8) Σ(xᵢ − bᵢ)²</text>
+          <text x="434" y="136" text-anchor="middle" font-size="12.5" fill="#0f172a" class="mono">Risk = Σ wᵢ (xᵢ − bᵢ)²</text>
           <text x="434" y="156" text-anchor="middle" font-size="10.5" fill="#475569">EvalSub + EvalMultNoRelin (10.6 ms)</text>
 
           <rect x="324" y="182" width="220" height="52" rx="10" fill="#ecfdf5" stroke="#a7f3d0"/>
@@ -694,8 +682,8 @@
           <text x="372" y="131" font-size="10.8" fill="#6ee7b7" class="mono">HIPAA 164.312(d)</text>
 
           <text x="456" y="168" text-anchor="middle" font-size="11.5" font-weight="700" fill="#fca5a5">Withheld from Portal:</text>
-          <text x="456" y="188" text-anchor="middle" font-size="11" fill="#94a3b8">No Wi-Fi, geofence, or shift</text>
-          <text x="456" y="206" text-anchor="middle" font-size="11" fill="#94a3b8">No chart-lookup velocity</text>
+          <text x="456" y="188" text-anchor="middle" font-size="11" fill="#94a3b8">No Wi-Fi, MDM, or MFA state</text>
+          <text x="456" y="206" text-anchor="middle" font-size="11" fill="#94a3b8">No shift hours or TLS telemetry</text>
           <text x="456" y="224" text-anchor="middle" font-size="11" fill="#94a3b8">No global clinician identifier</text>
         </g>
 
@@ -719,7 +707,7 @@
       After verification passes, the workstation decrypts the scalar score locally, checks policy, and presents a minimal <span class="term" tabindex="0" data-gloss="Selective Disclosure JSON Web Token (RFC 9901): reveals only clinical_risk_cleared: true and HIPAA metadata without exposing underlying workstation signals.">RFC 9901 SD-JWT</span> to the clinical or research portal.
     </p>
     <div class="rigor">
-      <strong>Measured performance &amp; wire-split payload:</strong> Because Mode A omits rotation key-switching to keep <code>CF13</code> exact, <code>OpenFHE::Decrypt</code> returns the 8 elementwise slots <code>[(xᵢ − bᵢ)² / 8]</code> summed locally on the workstation. Mean native C++ crypto compute is <code>37.45 ± 1.61 ms</code> locally (<code>38.10 ms</code> in-process Python) and <code>41.43 ± 1.66 ms</code> on warm Cloud Run (2 vCPU), with exact error <code>≤ 7.1 × 10⁻¹²</code> (well below <code>5 × 10⁻⁷</code>). A physically separated 3-process HTTP wire split completes in <code>~132 ms</code> (<code>2.10 MB</code> binary upload / <code>5.51 MB</code> binary download before Base64), with wire decoding metadata pinned locally before HAL verification.
+      <strong>Measured performance &amp; wire-split payload:</strong> Because Mode A omits rotation key-switching to keep <code>CF13</code> exact, <code>OpenFHE::Decrypt</code> returns the 5 weighted elementwise slots <code>[wᵢ (xᵢ − bᵢ)²]</code> summed locally on the workstation. Mean native C++ crypto compute is <code>37.45 ± 1.61 ms</code> locally (<code>38.10 ms</code> in-process Python) and <code>41.43 ± 1.66 ms</code> on warm Cloud Run (2 vCPU), with exact error <code>≤ 8.5 × 10⁻¹²</code> (well below <code>5 × 10⁻⁷</code>). A physically separated 3-process HTTP wire split completes in <code>~132 ms</code> (<code>2.10 MB</code> binary upload / <code>5.51 MB</code> binary download before Base64), with wire decoding metadata pinned locally before HAL verification.
     </div>
   </section>
 
@@ -743,11 +731,11 @@
       </div>
       <div class="lattice-card">
         <h4>3. Non-Lattice Integrity &amp; Plain-LWE Crypto-Agility</h4>
-        <p>Preventing forged <code>Risk = 0.00</code> logins does <strong>not</strong> depend on lattice, RSA, or ECC hardness: Hardened HAL <code>CF13</code> (<code>t = 3</code>) gets its 147-bit algebraic forgery bound from finite-field polynomial identity testing and its 128-bit PQ PRF from 256-bit <code>AES-256-CTR</code>/<code>HMAC-SHA256</code> across <code>(c₀, c₁, c₂)</code>. Moreover, because our circuit is only a depth-1 sum over 8 squares, confidentiality uniquely admits an <strong>unstructured plain-LWE tensor-sum fallback</strong> (<code>Σ (cᵢ−bᵢ)⊗(cᵢ−bᵢ)</code>, ~8–16 MB, no relinearization) with the same HAL <code>CF13</code> MAC if structured rings ever erode.</p>
+        <p>Preventing forged <code>Risk = 0.00</code> logins does <strong>not</strong> depend on lattice, RSA, or ECC hardness: Hardened HAL <code>CF13</code> (<code>t = 3</code>) gets its 147-bit algebraic forgery bound from finite-field polynomial identity testing and its 128-bit PQ PRF from 256-bit <code>AES-256-CTR</code>/<code>HMAC-SHA256</code> across <code>(c₀, c₁, c₂)</code>. Moreover, because our circuit is only a depth-1 sum over 5 squares, confidentiality uniquely admits an <strong>unstructured plain-LWE tensor-sum fallback</strong> (<code>Σ (cᵢ−bᵢ)⊗(cᵢ−bᵢ)</code>, ~8–16 MB, no relinearization) with the same HAL <code>CF13</code> MAC if structured rings ever erode.</p>
       </div>
       <div class="lattice-card">
         <h4>4. Honest Production Scope (Outer ECC Migration)</h4>
-        <p>While the CKKS core and HAL MAC are post-quantum today, outer OAuth DPoP / SD-JWT signatures (<code>ES256</code>) and oblivious UPPRESSO blinding (<code>P-256</code>) still rely on elliptic-curve groups. Following the Dec 3, 2026 joint vendor PQC transition statement (2027 industry targets / 2030 NIST IR 8547), upgrading those outer primitives to <code>ML-DSA-65</code> (FIPS 204), hash-based <code>SLH-DSA</code> (FIPS 205), and a post-quantum OPRF is the top production priority.</p>
+        <p>While the CKKS core and HAL MAC are post-quantum today, outer OAuth DPoP / SD-JWT signatures (<code>ES256</code>) and oblivious UPPRESSO blinding (<code>P-256</code>) still rely on elliptic-curve groups. Following the Dec 3 joint vendor PQC statement and the <a href="https://www.anthropic.com/news/joint-statement-cryptography" target="_blank" rel="noopener noreferrer">Dec 5, 2026 Anthropic/OpenAI joint statement</a> (pulling internal PQC migration to H1 2027 over classical-crypto weaknesses while confirming NIST PQC standards are unaffected), upgrading those outer primitives to <code>ML-DSA-65</code> (FIPS 204), hash-based <code>SLH-DSA</code> (FIPS 205), and a post-quantum OPRF is the top production priority.</p>
       </div>
     </div>
   </section>
@@ -756,7 +744,7 @@
   <section class="recap">
     <h3>Key Architectural Guarantees</h3>
     <ul>
-      <li><strong>No cloud telemetry exposure:</strong> OpenFHE <code>CKKSRNS</code> (128-bit post-quantum) hides all 8 workstation signals during cloud evaluation.</li>
+      <li><strong>No cloud telemetry exposure:</strong> OpenFHE <code>CKKSRNS</code> (128-bit post-quantum) hides all 5 locally collected workstation signals during cloud evaluation.</li>
       <li><strong>No forged low-risk approvals:</strong> Hardened HAL <code>CF13</code> (147-bit soundness) checks all 294,912 polynomial-coefficient equations across <code>(c₀, c₁, c₂)</code> before decryption, stopping 100/100 tampering, forgery, and replay trials.</li>
       <li><strong>No cross-portal profiling:</strong> RFC 9449 DPoP blocks stolen tokens, UPPRESSO isolates 4/4 pairwise portal IDs, and SD-JWT discloses only <code>clinical_risk_cleared: true</code>.</li>
     </ul>
@@ -799,7 +787,7 @@
     <div class="q" data-step-hint="6">
       <p>4. What information does the target clinical portal receive in the final RFC 9901 SD-JWT?</p>
       <div class="opts">
-        <button type="button">The clinician's ward Wi-Fi, shift schedule, geofence, and chart-lookup velocity</button>
+        <button type="button">The clinician's ward Wi-Fi, MDM posture, MFA freshness, and shift hours</button>
         <button type="button" data-ok>Only the signed boolean clinical_risk_cleared: true, HIPAA rule metadata, and an unlinkable pairwise ID</button>
         <button type="button">The raw 16,384-degree OpenFHE ciphertext and secret key</button>
       </div>
@@ -827,7 +815,7 @@
   </section>
 
   <div class="bottom-cta">
-    <p>Inspect the live OpenFHE v1.6.1 ciphertexts, adjust the 8 context signals, and test all 5 attack modes directly.</p>
+    <p>Inspect the live OpenFHE v1.6.1 ciphertexts, adjust the 5 local workstation signals, and test all 5 attack modes directly.</p>
     <a class="pill-link primary" href="/">Return to Live Interactive Simulator</a>
   </div>
 </main>

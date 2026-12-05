@@ -645,7 +645,7 @@ body {
 .seg-opt[data-probe="remote_consult"].active { background: var(--amber-soft); color: var(--amber-ink); }
 .seg-opt[data-probe="stolen_account"].active { background: var(--vermilion-soft); color: var(--vermilion-ink); }
 
-/* Tangible 8-Signal Clinical Context Sliders */
+/* Tangible 5-Signal Weighted Clinical Context Sliders */
 .signals-panel, .cipher-window {
   padding: 12px 13px;
   border-radius: 10px;

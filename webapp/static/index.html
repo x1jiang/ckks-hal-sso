@@ -46,7 +46,7 @@
       <div class="hero-header">
         <h1>Post-Quantum Encrypted Clinical SSO</h1>
         <p class="hero-copy">
-          Score 8 workstation signals under 128-bit OpenFHE CKKS and verify integrity with HAL CF13 before decrypting or unlocking EHR and EPCS portals.
+          Score 5 policy-weighted local workstation signals under 128-bit OpenFHE CKKS and verify integrity with HAL CF13 before decrypting or unlocking EHR and EPCS portals.
         </p>
       </div>
 
@@ -109,7 +109,7 @@
               <circle class="fn-badge" cx="34" cy="36" r="12" />
               <text class="fn-num" x="34" y="40" text-anchor="middle">1</text>
               <text class="fn-title" x="54" y="41">Workstation</text>
-              <text class="fn-sub" x="24" y="68">Encrypt 8 signals + MAC</text>
+              <text class="fn-sub" x="24" y="68">Encrypt 5 signals + MAC</text>
               <rect class="fn-pill" x="22" y="84" width="166" height="36" rx="8" />
               <text class="fn-data" id="fdata-1" x="105" y="106" text-anchor="middle">Encrypting...</text>
             </g>
@@ -214,16 +214,16 @@
             </div>
           </div>
 
-          <!-- 8 Tangible Interactive Clinical Context Sliders -->
+          <!-- 5 Tangible Interactive Policy-Weighted Workstation Sliders -->
           <div class="signals-panel">
             <div class="wave-head">
-              <span>Live clinical context signals</span>
+              <span>Live local workstation signals (with policy weights)</span>
               <span id="signals-legend" class="wave-legend">White tick = normal baseline</span>
             </div>
             <div id="signals-grid" class="signals-grid" role="group" aria-label="Clinical context risk sliders"></div>
           </div>
 
-          <p class="zone-foot" id="device-foot">Zero surveillance: raw ward, shift, and chart pace stay encrypted inside OpenFHE.</p>
+          <p class="zone-foot" id="device-foot">Zero surveillance: raw ward Wi-Fi, MDM posture, MFA freshness, hours, and hardware key stay encrypted inside OpenFHE.</p>
         </div>
 
         <!-- Connector 1 -> 2 -->
@@ -248,7 +248,7 @@
               <span id="cipher-deg" class="mono-muted">OpenFHE CKKS</span>
             </div>
             <div id="cipher-hex" class="cipher-hex">Initializing 128-bit lattice...</div>
-            <p class="cipher-note">16,384-degree encrypted polynomial. Zero ward location, shift time, or chart velocity visible.</p>
+            <p class="cipher-note">16,384-degree encrypted polynomial. Zero ward Wi-Fi, MDM posture, MFA state, or shift hours visible.</p>
           </div>
 
           <div class="mini-field">
@@ -391,7 +391,7 @@
         </div>
         <div id="he-table-wrap" class="table-wrap"></div>
         <p class="zone-foot" style="margin-top:12px">
-          <strong>Lattice-attack defense &amp; unstructured-LWE agility:</strong> Depth-1 evaluation uses dense <code>UNIFORM_TERNARY</code> secrets with <code>log₂ Q = 110 ≤ 411</code> bits (301-bit quantum headroom; practically unaffected by BKZ, SALSA, and Nov 30, 2026 galactic quantum structured-lattice results per <a href="https://cirg.org/statements/1/" target="_blank" rel="noopener noreferrer">CIRG Statement #1</a>, which also found zero speedup against unstructured plain LWE). HAL <code>CF13</code> protects CKKS evaluation integrity via finite-field algebra + <code>AES-256-CTR</code>/<code>HMAC-SHA256</code> (independent of RLWE/ECC), while our depth-1 8-signal sum uniquely admits an unstructured plain-LWE tensor-sum fallback if structured rings ever erode. Separately, <code>IND-CPAᴰ</code> output leakage is mitigated by keeping approximate decrypted scores strictly local to the secret-key holder (calibrated noise flooding required if outputs are ever shared externally). <a href="/overview#lattice-risks" class="nav-link nav-guide">Read full explanation →</a>
+          <strong>Lattice-attack defense &amp; unstructured-LWE agility:</strong> Depth-1 evaluation uses dense <code>UNIFORM_TERNARY</code> secrets with <code>log₂ Q = 110 ≤ 411</code> bits (301-bit quantum headroom; practically unaffected by BKZ, SALSA, and Nov 30, 2026 galactic quantum structured-lattice results per <a href="https://cirg.org/statements/1/" target="_blank" rel="noopener noreferrer">CIRG Statement #1</a>, which also found zero speedup against unstructured plain LWE). HAL <code>CF13</code> protects CKKS evaluation integrity via finite-field algebra + <code>AES-256-CTR</code>/<code>HMAC-SHA256</code> (independent of RLWE/ECC), while our depth-1 5-signal sum uniquely admits an unstructured plain-LWE tensor-sum fallback if structured rings ever erode. Separately, <code>IND-CPAᴰ</code> output leakage is mitigated by keeping approximate decrypted scores strictly local to the secret-key holder (calibrated noise flooding required if outputs are ever shared externally). <a href="/overview#lattice-risks" class="nav-link nav-guide">Read full explanation →</a>
         </p>
       </section>
 
@@ -401,7 +401,7 @@
           <div class="ed-head">
             <h2>Enroll a clinician or faculty member</h2>
             <p>
-              Generates a fresh 8-signal normal shift baseline, an OpenFHE CKKS keypair, and a hardened HAL key directly in the live engine.
+              Generates a fresh 5-signal normal shift baseline, an OpenFHE CKKS keypair, and a hardened HAL key directly in the live engine.
             </p>
           </div>
           <div class="enroll-controls">

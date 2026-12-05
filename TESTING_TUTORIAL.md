@@ -10,7 +10,7 @@ This guide walks you through testing **CKKS-HAL-SSO** from zero-install live API
 2. [Test 2: One-Command Docker Build & Self-Test](#test-2-one-command-docker-build--self-test)
 3. [Test 3: Plug-and-Play OIDC Provider & Shadow Mode (No Lockout Pilot)](#test-3-plug-and-play-oidc-provider--shadow-mode-no-lockout-pilot)
 4. [Test 4: True 3-Process Zero-Trust Wire Split (Keys Stay on Workstation)](#test-4-true-3-process-zero-trust-wire-split-keys-stay-on-workstation)
-5. [Test 5: Native C++ (`13/13`) & Python (`16/16`) Test Suites](#test-5-native-c-1313--python-1616-test-suites)
+5. [Test 5: Native C++ (`15/15`) & Python (`18/18`) Test Suites](#test-5-native-c-1515--python-1818-test-suites)
 6. [Test 6: Connecting Existing Hospital / Research SSO (Entra ID, Keycloak, REDCap)](#test-6-connecting-existing-hospital--research-sso-entra-id-keycloak-redcap)
 
 ---
@@ -237,7 +237,7 @@ curl -s http://127.0.0.1:8081/api/cloud/status | python3 -m json.tool
 
 ---
 
-## Test 5: Native C++ (`13/13`) & Python (`16/16`) Test Suites
+## Test 5: Native C++ (`15/15`) & Python (`18/18`) Test Suites
 
 ### Step 5.1: Build & Run All 15 C++ Security Tests
 ```bash
@@ -249,16 +249,17 @@ cmake --build engine/build
 ```
 You should see:
 ```text
-ALL 13 C++ OPENFHE-CKKS + HARDENED HAL + WIRE-SPLIT SECURITY TESTS PASSED!
+ALL 15 C++ OPENFHE-CKKS + HARDENED HAL + WIRE-SPLIT SECURITY TESTS PASSED!
 ```
 
-### Step 5.2: Run All 16 Python Integration Tests
+### Step 5.2: Run All 18 Python Integration Tests & Live OS Signal Collector
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r webapp/requirements.txt pytest httpx
 cd webapp && ../.venv/bin/pytest -v test_webapp.py
+cd .. && .venv/bin/python client_agent/agent.py collect
 ```
-You should see **`16 passed`**, covering:
+You should see **`18 passed`**, covering:
 - 128-bit PQ OpenFHE parameters & numerical fidelity
 - Honest normal-shift, remote-consult, and stolen-account scoring
 - All tamper modes (`bitflip_ciphertext` / `c₀`, `bitflip_c1`, `bitflip_c2`, `forge_score_zero`, `replay_session`, `tamper_tag`, `forged_dpop`)
@@ -266,6 +267,7 @@ You should see **`16 passed`**, covering:
 - Standard OIDC Discovery, JWKS, PKCE `S256`, RFC 9449 DPoP, and `/oauth2/userinfo`
 - Shadow Mode vs. Enforce Mode (including the invariant that tampered ciphertexts still abort before decryption in Shadow Mode)
 - Full Phase B Wire-Split workstation agent against zero-key cloud endpoints
+- Live 5-signal local OS collector (`client_agent/collectors.py`) and policy-weighted single-signal / EPCS tier boundaries
 
 ### Step 5.3: Reproduce Paper Benchmarks
 ```bash

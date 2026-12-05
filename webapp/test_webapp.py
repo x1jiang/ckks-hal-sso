@@ -30,7 +30,7 @@ def test_status_meets_he_standard_128_quantum():
     assert eng["meets_he_std_128_classic"] is True
     assert eng["total_log2_q"] <= eng["he_std_max_log2_q_quantum"]
     assert eng["hal_soundness_bits"] >= 128.0
-    assert len(body["context_signals"]) == 8
+    assert len(body["context_signals"]) == 5
     assert "ops.healthcenter.example" in body["relying_parties"]
     assert "epcs.healthcenter.example" in body["relying_parties"]
 
@@ -59,8 +59,8 @@ def test_honest_sso_login_and_uppresso_pairwise_unlinkability():
     assert d_ehr["sd_jwt"]["disclosed_claim"]["raw_location_or_shift_shared"] is False
     assert d_ehr["sd_jwt"]["claims"]["hipaa_auth_rule"] == "45 CFR 164.312(d)"
     assert d_ehr["sd_jwt"]["claims"]["raw_context_telemetry_exposed_to_cloud"] is False
-    assert len(d_ehr["vectors"]["enrolled"]) == 8
-    assert len(d_ehr["vectors"]["probe"]) == 8
+    assert len(d_ehr["vectors"]["enrolled"]) == 5
+    assert len(d_ehr["vectors"]["probe"]) == 5
 
     r_ops = client.post(
         "/api/sso/login",
@@ -81,13 +81,13 @@ def test_honest_sso_login_and_uppresso_pairwise_unlinkability():
 
 
 def test_custom_context_sliders_trigger_high_risk_block():
-    # Low ward Wi-Fi (5%), off-shift (10%), bulk chart scraping (8%) -> high risk deviation
+    # External IP (5%), unmanaged host (25%), no badge (5%), 3 AM (15%), untrusted proxy (30%) -> high risk deviation
     r = client.post(
         "/api/sso/login",
         json={
             "user_id": "dr.chen",
             "rp_id": "epcs.healthcenter.example",
-            "context_signals": [0.05, 0.10, 0.25, 0.05, 0.08, 0.10, 0.15, 0.30],
+            "context_signals": [0.05, 0.25, 0.05, 0.15, 0.30],
             "circuit_mode": "squared_diff",
             "tamper_mode": "none",
             "threshold": 0.15,
@@ -231,15 +231,15 @@ def test_non_finite_vector_rejected():
 
 
 def test_new_clinician_enrollment_and_stolen_account_handling():
-    vec8 = [0.92, 0.89, 0.95, 0.88, 0.91, 0.90, 0.87, 0.96]
-    r_enr = client.post("/api/enroll", json={"user_id": "dr.kim", "display_name": "Dr. Grace Kim, MD", "embedding": vec8})
+    vec5 = [0.92, 0.95, 0.88, 0.87, 0.96]
+    r_enr = client.post("/api/enroll", json={"user_id": "dr.kim", "display_name": "Dr. Grace Kim, MD", "embedding": vec5})
     assert r_enr.status_code == 200
-    assert r_enr.json()["enrolled"]["embedding_dim"] == 8
+    assert r_enr.json()["enrolled"]["embedding_dim"] == 5
 
     r_ok = client.post("/api/sso/login", json={"user_id": "dr.kim", "rp_id": "ehr.healthcenter.example", "probe_scenario": "normal_shift"})
     assert r_ok.status_code == 200
     assert r_ok.json()["outcome"] == "SSO_AUTHENTICATED"
-    assert r_ok.json()["crypto"]["embedding_dim"] == 8
+    assert r_ok.json()["crypto"]["embedding_dim"] == 5
 
     r_high = client.post("/api/sso/login", json={"user_id": "dr.kim", "rp_id": "ehr.healthcenter.example", "probe_scenario": "stolen_account"})
     assert r_high.status_code == 200
@@ -645,3 +645,113 @@ def test_phase_b_wire_split_workstation_agent_and_zero_key_cloud():
         assert sh_res["id_token_claims"]["clinical_risk_cleared"] is False
     finally:
         client.post("/api/oidc/config", json={"enforcement_mode": "enforce"})
+
+
+def test_live_os_signal_collector_5_signals():
+    """Verify the standalone workstation OS collector probes all 5 real local t=0 signals in [0, 1]."""
+    import sys
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parent.parent
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    from client_agent.collectors import collect_live_workstation_signals
+
+    snap = collect_live_workstation_signals(dpop_key_present=True)
+    assert snap["ok"] is True
+    assert len(snap["vector"]) == 5
+    assert [s["key"] for s in snap["signals"]] == [
+        "ward_wifi",
+        "device_posture",
+        "mfa_freshness",
+        "time_window",
+        "session_hygiene",
+    ]
+    assert all(0.0 <= v <= 1.0 for v in snap["vector"])
+    assert all(s["live_probe"] is True for s in snap["signals"])
+
+
+def test_weighted_signal_single_change_policy_and_epcs_tier():
+    """Verify policy weights w=[0.18, 0.26, 0.20, 0.12, 0.24]:
+    - Unscheduled night shift alone does NOT lock out on-call clinician (passes EHR and EPCS)
+    - SMS OTP fallback alone passes EHR cleanly
+    - Remote consult (VPN + stale MFA + evening) passes EHR (<=0.15) but requires step-up MFA for EPCS (<=0.10)
+    - Unmanaged MDM alone OR missing hardware key alone requires step-up MFA (>0.15)
+    """
+    # Baseline for dr.chen: [0.96, 0.98, 0.92, 0.90, 0.97]
+    # 1. Night shift alone (time_window=0.10): risk = 0.12 * 0.80^2 = 0.0768 <= 0.10
+    r_night = client.post(
+        "/api/sso/login",
+        json={
+            "user_id": "dr.chen",
+            "rp_id": "epcs.healthcenter.example",
+            "context_signals": [0.96, 0.98, 0.92, 0.10, 0.97],
+            "circuit_mode": "squared_diff",
+            "threshold": 0.10,
+        },
+    ).json()
+    assert r_night["outcome"] == "SSO_AUTHENTICATED"
+    assert abs(r_night["crypto"]["ckks_decrypted_score"] - 0.0768) < 1e-4
+
+    # 2. SMS OTP fallback alone (mfa_freshness=0.55): risk = 0.20 * 0.37^2 = 0.02738 <= 0.15
+    r_sms = client.post(
+        "/api/sso/login",
+        json={
+            "user_id": "dr.chen",
+            "rp_id": "ehr.healthcenter.example",
+            "context_signals": [0.96, 0.98, 0.55, 0.90, 0.97],
+            "circuit_mode": "squared_diff",
+            "threshold": 0.15,
+        },
+    ).json()
+    assert r_sms["outcome"] == "SSO_AUTHENTICATED"
+
+    # 3. Remote consult passes EHR (<=0.15) but triggers step-up MFA on EPCS (<=0.10)
+    r_rem_ehr = client.post(
+        "/api/sso/login",
+        json={
+            "user_id": "dr.chen",
+            "rp_id": "ehr.healthcenter.example",
+            "probe_scenario": "remote_consult",
+            "circuit_mode": "squared_diff",
+            "threshold": 0.15,
+        },
+    ).json()
+    r_rem_epcs = client.post(
+        "/api/sso/login",
+        json={
+            "user_id": "dr.chen",
+            "rp_id": "epcs.healthcenter.example",
+            "probe_scenario": "remote_consult",
+            "circuit_mode": "squared_diff",
+            "threshold": 0.10,
+        },
+    ).json()
+    assert r_rem_ehr["outcome"] == "SSO_AUTHENTICATED"
+    assert r_rem_epcs["outcome"] == "REJECTED_HIGH_RISK"
+
+    # 4. Unmanaged MDM alone (device_posture=0.0): risk = 0.26 * 0.98^2 = 0.2497 > 0.15 -> step-up MFA
+    r_mdm = client.post(
+        "/api/sso/login",
+        json={
+            "user_id": "dr.chen",
+            "rp_id": "ehr.healthcenter.example",
+            "context_signals": [0.96, 0.0, 0.92, 0.90, 0.97],
+            "circuit_mode": "squared_diff",
+            "threshold": 0.15,
+        },
+    ).json()
+    assert r_mdm["outcome"] == "REJECTED_HIGH_RISK"
+
+    # 5. Missing hardware key / MITM proxy alone (session_hygiene=0.0): risk = 0.24 * 0.97^2 = 0.2258 > 0.15 -> step-up MFA
+    r_key = client.post(
+        "/api/sso/login",
+        json={
+            "user_id": "dr.chen",
+            "rp_id": "ehr.healthcenter.example",
+            "context_signals": [0.96, 0.98, 0.92, 0.90, 0.0],
+            "circuit_mode": "squared_diff",
+            "threshold": 0.15,
+        },
+    ).json()
+    assert r_key["outcome"] == "REJECTED_HIGH_RISK"
