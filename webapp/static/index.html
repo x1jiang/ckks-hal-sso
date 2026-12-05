@@ -391,7 +391,7 @@
         </div>
         <div id="he-table-wrap" class="table-wrap"></div>
         <p class="zone-foot" style="margin-top:12px">
-          <strong>Lattice-attack defense &amp; cryptographic diversity:</strong> Depth-1 evaluation uses dense <code>UNIFORM_TERNARY</code> secrets with <code>log₂ Q = 110 ≤ 411</code> bits (301-bit quantum headroom; practically unaffected by BKZ, sparse-secret ML attacks like SALSA, and Nov 2026 galactic quantum structured-lattice results per CIRG), Verify-Before-Decrypt blocks <code>IND-CPAᴰ</code> probing, and HAL <code>CF13</code> login integrity rests on finite-field algebra + <code>AES-256-CTR</code>/<code>HMAC-SHA256</code> rather than RLWE or RSA/ECC. Outer <code>ES256</code> tokens are prioritized for <code>ML-DSA-65</code> / hash-based <code>SLH-DSA</code> migration. <a href="/overview#lattice-risks" class="nav-link nav-guide">Read full explanation →</a>
+          <strong>Lattice-attack defense &amp; cryptographic diversity:</strong> Depth-1 evaluation uses dense <code>UNIFORM_TERNARY</code> secrets with <code>log₂ Q = 110 ≤ 411</code> bits (301-bit quantum headroom; practically unaffected by BKZ, sparse-secret ML attacks like SALSA, and Nov 2026 galactic quantum structured-lattice results per CIRG). HAL <code>CF13</code> protects CKKS evaluation integrity via finite-field algebra + <code>AES-256-CTR</code>/<code>HMAC-SHA256</code> (independent of RLWE/ECC), while <code>IND-CPAᴰ</code> output leakage is mitigated separately by keeping approximate decrypted scores strictly local to the secret-key holder (with calibrated noise flooding required if outputs are ever shared externally). <a href="/overview#lattice-risks" class="nav-link nav-guide">Read full explanation →</a>
         </p>
       </section>
 

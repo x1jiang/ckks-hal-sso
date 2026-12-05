@@ -649,7 +649,7 @@
       </svg>
     </div>
     <p class="caption">
-      <span class="term" tabindex="0" data-gloss="Client-side security invariant requiring full HAL CF13 tag verification before invoking OpenFHE::Decrypt, blocking forged risk scores and IND-CPA^D key probing.">Verify-Before-Decrypt</span> halts execution whenever an attacker alters 1 bit, substitutes a forged encryption of zero, replays an earlier login, or modifies the MAC tag.
+      <span class="term" tabindex="0" data-gloss="Client-side security invariant requiring full HAL CF13 tag verification before invoking OpenFHE::Decrypt, ensuring the returned ciphertext is the genuine output of the authorized circuit.">Verify-Before-Decrypt</span> halts execution whenever an attacker alters 1 bit, substitutes a forged encryption of zero, replays an earlier login, or modifies the MAC tag.
     </p>
     <div class="rigor">
       <strong>All 3 ciphertext polynomials verified:</strong> Checks <code>16,384 slots × 2 RNS limbs × 3 keys × 3 degree-2 polynomials (c₀, c₁, c₂) = 294,912</code> MAC equations in constant time (17.38 ms local / 13.54 ms Cloud Run), achieving forgery bound <code>≤ 2⁻¹⁴⁷</code> and blocking bit-flips on any component (<code>c₀</code>, <code>c₁</code>, or <code>c₂</code>) before decryption.
@@ -738,8 +738,8 @@
         <p>Anthropic's Nov 2026 Lean-4 quantum algorithms (<a href="https://cirg.org/statements/1/" target="_blank" rel="noopener noreferrer">CIRG assessment</a>) target structured lattices only asymptotically—with <strong>zero classical speedup</strong> and galactic quantum cost (&gt;2¹⁰⁰⁰ ops). Combined with dense <code>UNIFORM_TERNARY</code> secrets and depth-1 <code>log₂ Q = 110</code> bits (<strong>301 bits below</strong> the 411-bit quantum ceiling), we avoid both sparse-secret ML attacks (SALSA) and deep-modulus regimes.</p>
       </div>
       <div class="lattice-card">
-        <h4>2. Blocks IND-CPAᴰ Key Recovery</h4>
-        <p>Raw CKKS decryption leaks approximation noise that can expose the secret key. Enforcing <code>HAL.Verify</code> before <code>Decrypt</code> stops active probing (0/100 adversarial decrypts), and portals see only a boolean SD-JWT—never the decrypted scalar.</p>
+        <h4>2. Output Visibility &amp; IND-CPAᴰ (Separate from HAL)</h4>
+        <p><code>HAL.Verify</code> protects the <strong>integrity</strong> of CKKS evaluation against a malicious cloud, but does not by itself stop <code>IND-CPAᴰ</code> key leakage if raw approximate decrypted values are shared—even on verified ciphertexts. Here, only the secret-key holder (the workstation) sees the decrypted score; the cloud gets zero feedback and portals see only a 1-bit boolean SD-JWT. Any deployment sharing approximate scores externally must add calibrated flooding noise before release.</p>
       </div>
       <div class="lattice-card">
         <h4>3. Cryptographic Diversity (Non-Lattice Integrity)</h4>
@@ -816,7 +816,7 @@
       <dt>HAL CF13 (t = 3)</dt>
       <dd>Hardened Catalano–Fiore homomorphic MAC using three parallel RNS keys per limb, providing 147-bit post-quantum soundness over exact depth-1 quadratic evaluations.</dd>
       <dt>Verify-Before-Decrypt</dt>
-      <dd>Client-side invariant requiring full constant-time HAL verification prior to calling <code>OpenFHE::Decrypt</code>, blocking score forgery and <code>IND-CPAᴰ</code> key-recovery probing.</dd>
+      <dd>Client-side invariant requiring full constant-time HAL verification prior to calling <code>OpenFHE::Decrypt</code>, guaranteeing evaluation integrity against forged, corrupted, or replayed ciphertexts.</dd>
       <dt>RFC 9449 DPoP</dt>
       <dd>Sender-constrained OAuth token binding using a workstation-held <code>ES256</code> key, rejecting stolen access tokens fail-closed before invoking OpenFHE.</dd>
       <dt>UPPRESSO</dt>
