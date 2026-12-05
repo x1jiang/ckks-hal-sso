@@ -608,7 +608,7 @@ class CkksHalSsoOrchestrator:
         return g_rp, p_blind, blinding_r, pid_rp
 
     def _idp_blind_pairwise_eval(self, user_id: str, p_blind: tuple[int, int]) -> tuple[tuple[int, int], str]:
-        """IdP-side oblivious evaluation: takes ONLY (user_id, P_blind) — never plaintext rp_id."""
+        """IdP-side oblivious evaluation: takes ONLY (user_id, P_blind), never plaintext rp_id."""
         k_bytes = hmac.new(self.idp_pairwise_salt, f"UPPRESSO-K|{user_id}".encode("utf-8"), hashlib.sha256).digest()
         k_uid = (int.from_bytes(k_bytes, "big") % (_P256_N - 1)) + 1
         q_blind = _p256_scalar_mul(k_uid, p_blind)
@@ -928,7 +928,7 @@ class CkksHalSsoOrchestrator:
                 disclosure_arr = [sd_salt, "clinical_risk_cleared", True]
                 disclosure_b64 = b64url_encode(json.dumps(disclosure_arr, separators=(",", ":")).encode("utf-8"))
                 sd_digest = b64url_encode(hashlib.sha256(disclosure_b64.encode("ascii")).digest())
-                # IdP signs SD-JWT over blinded (sub_blind, pid_rp) — never observing plaintext rp_id.
+                # IdP signs SD-JWT over blinded (sub_blind, pid_rp), never observing plaintext rp_id.
                 # Client unblinds sub_pair and opens blinding scalar r to the target RP.
                 sd_payload = {
                     "iss": IDP_ISSUER,

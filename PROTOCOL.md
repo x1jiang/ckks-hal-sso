@@ -2,12 +2,12 @@
 
 ## 1. Clinical Motivation & Roaming Workstation Architecture
 
-Academic health centers and hospital systems operate interconnected clinical and research portals — **Clinical EHR & Chart Portals**, **Controlled-Substance Ordering (EPCS)**, **REDCap & OMOP Research Cohorts**, and **Faculty & Institutional Operations Portals** — under enterprise single sign-on (SSO). Continuous Zero-Trust Adaptive SSO evaluates every login against eight non-biometric contextual signals (hospital/ward Wi-Fi, active shift roster, managed device posture, physical badge tap, chart-access velocity, campus geofence, clinical hours, hardware key health).
+Academic health centers and hospital systems operate interconnected clinical and research portals (**Clinical EHR & Chart Portals**, **Controlled-Substance Ordering (EPCS)**, **REDCap & OMOP Research Cohorts**, and **Faculty & Institutional Operations Portals**) under enterprise single sign-on (SSO). Continuous Zero-Trust Adaptive SSO evaluates every login against eight non-biometric contextual signals (hospital/ward Wi-Fi, active shift roster, managed device posture, physical badge tap, chart-access velocity, campus geofence, clinical hours, hardware key health).
 
 In a hospital where clinicians roam across shared bedside terminals, workstations on wheels, and clinic rooms, storing long-term behavioral baselines on every endpoint is operationally impractical. Conversely, delegating continuous risk scoring to an external cloud IAM/UEBA vendor creates **three severe healthcare risks**:
 
 1. **Clinician & Operational Surveillance Risk:** Sending plaintext ward locations, shift times, and chart-access cadence to a third-party cloud vendor exposes hospital staffing patterns, clinical workflow metadata, and potential insider/HIPAA exposure surfaces.
-2. **Compromised Risk Engine Forgery (EPCS / Bulk ePHI Breach):** If an attacker compromises the cloud risk evaluator, they can return a forged `risk = 0.00` score for a stolen credential — silently bypassing step-up MFA for controlled-substance prescribing or bulk EHR chart extraction — or corrupt/replay encrypted evaluations.
+2. **Compromised Risk Engine Forgery (EPCS / Bulk ePHI Breach):** If an attacker compromises the cloud risk evaluator, they can return a forged `risk = 0.00` score for a stolen credential, silently bypassing step-up MFA for controlled-substance prescribing or bulk EHR chart extraction, or corrupt/replay encrypted evaluations.
 3. **Cross-Portal Tracking & Credential Replay:** Standard OIDC lets the identity provider (IdP) observe every portal a clinician or researcher opens, and lets relying parties correlate activity across clinical and institutional applications via a shared `sub`.
 
 **Healthcare CKKS-HAL-SSO** addresses all three with post-quantum encrypted evaluation and algebraic integrity verification:
@@ -48,17 +48,17 @@ Both $\mathbf{b}$ and $\mathbf{x}$ are scaled by $1/\sqrt{8}$ prior to CKKS enco
 
 ## 3. Five-Step Execution & Oblivious UPPRESSO Flow
 
-1. **Step 1 — Encrypt Context on Roaming Clinical Workstation:**
+1. **Step 1: Encrypt Context on Roaming Clinical Workstation:**
    - Workstation scales the 8 live signals by $1/\sqrt{8}$, encrypts into a 128-bit OpenFHE `CKKSRNS` ciphertext (`FIXEDMANUAL`), and computes a hardened HAL `CF13` tag bound to the session dataset ID $D_{\text{session}}$.
-2. **Step 2 — Privacy-Preserving SSO Token (OAuth 2.1 + DPoP + Oblivious P-256 UPPRESSO):**
+2. **Step 2: Privacy-Preserving SSO Token (OAuth 2.1 + DPoP + Oblivious P-256 UPPRESSO):**
    - PKCE `S256` and sender-constrained RFC 9449 `ES256` DPoP (`jkt`, `ath`, `htm`, `htu`, single-use `jti`) are verified fail-closed before touching OpenFHE.
    - **Oblivious P-256 UPPRESSO vs. Drop-In Standard OIDC:** In the oblivious UPPRESSO protocol (`/oauth2/uppresso/blind-eval` and standalone flow), the client hashes the target relying party onto NIST P-256 ($G_{\mathrm{RP}} = \mathrm{HashToP256}(\mathrm{rp\_id})$), samples fresh random scalar $r \in \mathbb{Z}_n^*$, and transmits **only** the blinded point $P_{\mathrm{blind}} = r \cdot G_{\mathrm{RP}}$ (`PID_RP`) to the IdP, which computes $Q_{\mathrm{blind}} = k_{\mathrm{uid}} \cdot P_{\mathrm{blind}}$ (`sub_blind`) without observing plaintext `rp_id`. The client unblinds $Q_{\mathrm{unblind}} = r^{-1} \cdot Q_{\mathrm{blind}} = k_{\mathrm{uid}} \cdot G_{\mathrm{RP}}$ to recover a deterministic, portal-specific `sub_pair`, and opens `(rp_id, r)` directly to the Relying Party (`r · H(rp_id) == PID_RP`). In drop-in standard OIDC authorization mode (`/oauth2/authorize`) for unmodified enterprise RPs, OIDC Core requires presenting registered `client_id` and `redirect_uri` to the IdP and validating `aud == client_id` on the ID token (with `uppresso_pid_rp` carried as an additional claim); portals still receive unlinkable pairwise subjects and minimal-disclosure RFC 9901 SD-JWTs, while full IdP-blindness requires the oblivious UPPRESSO flow without standard redirect registration.
    - Session binding: $D_{\text{session}} = \text{SHA-256}(\text{"CKKS-HAL-SSO-v1|SESSION|"} \parallel \text{tenant} \parallel \text{sub\_blind} \parallel \text{jti} \parallel \text{circuit\_hash})$.
-3. **Step 3 — Blind Cloud Risk Scoring:**
-   - The untrusted cloud risk engine runs `EvalSub` + `EvalMultNoRelin` (or `EvalMultNoRelin`) on degree-1 RNS ciphertexts to produce a degree-2 ciphertext `(c0, c1, c2)` plus its homomorphically evaluated HAL `CF13` proof — seeing only pseudorandom RNS polynomials.
-4. **Step 4 — Constant-Time HAL Verify-Before-Decrypt Gate:**
+3. **Step 3: Blind Cloud Risk Scoring:**
+   - The untrusted cloud risk engine runs `EvalSub` + `EvalMultNoRelin` (or `EvalMultNoRelin`) on degree-1 RNS ciphertexts to produce a degree-2 ciphertext `(c0, c1, c2)` plus its homomorphically evaluated HAL `CF13` proof, seeing only pseudorandom RNS polynomials.
+4. **Step 4: Constant-Time HAL Verify-Before-Decrypt Gate:**
    - The workstation verifies all `16,384 × 2 × 3 × 3 = 294,912` polynomial-coefficient MAC checks across `(c0, c1, c2)` against $D_{\text{session}}$ in constant time. Any 1-bit flip in `c0`, `c1`, or `c2`, forged `risk = 0.00`, cross-session replay, or tag tamper aborts immediately with `decrypt_invoked = false`.
-5. **Step 5 — Decrypt Verified Slots, Sum Locally & Unlock Portal:**
+5. **Step 5: Decrypt Verified Slots, Sum Locally & Unlock Portal:**
    - Only after `HAL.Verify == true` does `OpenFHE::Decrypt` run (CKKS error $< 5 \times 10^{-7}$). The workstation sums the 8 verified slots locally; if within policy threshold, it presents the minimal-disclosure RFC 9901 SD-JWT (`clinical_risk_cleared: true`, HIPAA `45 CFR 164.312(d)`) and UPPRESSO opening `(rp_id, r)` to the target portal.
 
 ---

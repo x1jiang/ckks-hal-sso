@@ -619,7 +619,7 @@ inline VerifyReport verify_eval(const HalSecretKey& sk,
         diff_acc == 0,
         (diff_acc == 0)
             ? "HAL CF13 verification passed (constant-time across all RNS limbs & slots)"
-            : "HAL CF13 verification FAILED: ciphertext or tag tampered — decryption aborted");
+            : "HAL CF13 verification FAILED: ciphertext or tag tampered; decryption aborted");
 }
 
 }  // namespace hal_ckks

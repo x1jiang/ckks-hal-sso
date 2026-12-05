@@ -290,7 +290,7 @@
   </p>
 
   <aside class="context-box" aria-label="Cryptographic transition context">
-    <strong>Why this matters now (engineering over panic):</strong> In December 2026, the US NSA urged accelerated CNSA 2.0 post-quantum migration away from legacy RSA and elliptic-curve cryptography, echoed by an ONCD/NSA/CISA advisory and major technology providers (<a href="https://www.bbc.com/news/articles/cm9w9xrkqk5no" target="_blank" rel="noopener noreferrer">BBC News</a>; Cloudflare pulling its full PQC target forward from 2029 to 2027), alongside NIST IR 8547 (October 2026 final; 2030/2035) and UK NCSC (2031). Days earlier (Nov 30, 2026), Anthropic released Lean-4-formalized quantum algorithms targeting structured lattices—evaluated by the independent 21-member <a href="https://cirg.org/statements/1/" target="_blank" rel="noopener noreferrer">CIRG</a> as strictly <em>galactic</em> (asymptotic only, zero classical speedup, and zero quantum speedup against unstructured plain LWE). Because clinical and genomic records stay sensitive for decades, healthcare teams need concrete, testable post-quantum architectures today—not hype. This demonstration shows native verifiable lattice-based risk compute running on warm commodity cloud hardware in under 42 ms.
+    <strong>Why this matters now (engineering over panic):</strong> In December 2026, the US NSA urged accelerated CNSA 2.0 post-quantum migration away from legacy RSA and elliptic-curve cryptography, echoed by an ONCD/NSA/CISA advisory and major technology providers (<a href="https://www.bbc.com/news/articles/cm9w9xrkqk5no" target="_blank" rel="noopener noreferrer">BBC News</a>; Cloudflare pulling its full PQC target forward from 2029 to 2027), alongside NIST IR 8547 (October 2026 final; 2030/2035) and UK NCSC (2031). Days earlier (Nov 30, 2026), Anthropic released Lean-4-formalized quantum algorithms targeting structured lattices, evaluated by the independent 21-member <a href="https://cirg.org/statements/1/" target="_blank" rel="noopener noreferrer">CIRG</a> as strictly <em>galactic</em> (asymptotic only, zero classical speedup, and zero quantum speedup against unstructured plain LWE). Because clinical and genomic records stay sensitive for decades, healthcare teams need concrete, testable post-quantum architectures today, not hype. This demonstration shows native verifiable lattice-based risk compute running on warm commodity cloud hardware in under 42 ms.
   </aside>
 
   <!-- STEP 1 -->
@@ -735,11 +735,11 @@
     <div class="lattice-grid">
       <div class="lattice-card">
         <h4>1. Practical Margin vs. Galactic Lattice Algorithms</h4>
-        <p>Anthropic's Nov 30, 2026 Lean-4 quantum algorithms (<a href="https://cirg.org/statements/1/" target="_blank" rel="noopener noreferrer">CIRG Statement #1</a>; <a href="https://github.com/anthropics/formal-math/tree/main/lattices" target="_blank" rel="noopener noreferrer">formal-math/lattices</a>) target structured lattices only asymptotically—with <strong>zero classical speedup</strong>, <strong>zero quantum speedup against unstructured plain LWE</strong>, and galactic quantum cost (&gt;2¹⁰⁰⁰ ops). Combined with dense <code>UNIFORM_TERNARY</code> secrets and depth-1 <code>log₂ Q = 110</code> bits (<strong>301 bits below</strong> the 411-bit quantum ceiling), deployed <code>CKKSRNS</code> parameters remain unaffected today.</p>
+        <p>Anthropic's Nov 30, 2026 Lean-4 quantum algorithms (<a href="https://cirg.org/statements/1/" target="_blank" rel="noopener noreferrer">CIRG Statement #1</a>; <a href="https://github.com/anthropics/formal-math/tree/main/lattices" target="_blank" rel="noopener noreferrer">formal-math/lattices</a>) target structured lattices only asymptotically, with <strong>zero classical speedup</strong>, <strong>zero quantum speedup against unstructured plain LWE</strong>, and galactic quantum cost (&gt;2¹⁰⁰⁰ ops). Combined with dense <code>UNIFORM_TERNARY</code> secrets and depth-1 <code>log₂ Q = 110</code> bits (<strong>301 bits below</strong> the 411-bit quantum ceiling), deployed <code>CKKSRNS</code> parameters remain unaffected today.</p>
       </div>
       <div class="lattice-card">
         <h4>2. Output Visibility &amp; IND-CPAᴰ (Separate from HAL)</h4>
-        <p><code>HAL.Verify</code> protects the <strong>integrity</strong> of CKKS evaluation against a malicious cloud, but does not by itself stop <code>IND-CPAᴰ</code> key leakage if raw approximate decrypted values are shared—even on verified ciphertexts. Here, only the secret-key holder (the workstation) sees the decrypted score; the cloud gets zero feedback and portals see only a 1-bit boolean SD-JWT. Any deployment sharing approximate scores externally must add calibrated flooding noise before release.</p>
+        <p><code>HAL.Verify</code> protects the <strong>integrity</strong> of CKKS evaluation against a malicious cloud, but does not by itself stop <code>IND-CPAᴰ</code> key leakage if raw approximate decrypted values are shared, even on verified ciphertexts. Here, only the secret-key holder (the workstation) sees the decrypted score; the cloud gets zero feedback and portals see only a 1-bit boolean SD-JWT. Any deployment sharing approximate scores externally must add calibrated flooding noise before release.</p>
       </div>
       <div class="lattice-card">
         <h4>3. Non-Lattice Integrity &amp; Plain-LWE Crypto-Agility</h4>
@@ -873,7 +873,7 @@
           fb.textContent = 'Correct.';
         } else {
           b.classList.add('bad');
-          fb.textContent = 'Incorrect — review Step ' + hintStep + ' above.';
+          fb.textContent = 'Incorrect; review Step ' + hintStep + ' above.';
         }
       });
     });

@@ -6,7 +6,7 @@ This guide walks you through testing **CKKS-HAL-SSO** from zero-install live API
 
 ## Table of Contents
 
-1. [Test 1: Live Hosted Demo (Zero Install — 30 Seconds)](#test-1-live-hosted-demo-zero-install--30-seconds)
+1. [Test 1: Live Hosted Demo (Zero Install, 30 Seconds)](#test-1-live-hosted-demo-zero-install-30-seconds)
 2. [Test 2: One-Command Docker Build & Self-Test](#test-2-one-command-docker-build--self-test)
 3. [Test 3: Plug-and-Play OIDC Provider & Shadow Mode (No Lockout Pilot)](#test-3-plug-and-play-oidc-provider--shadow-mode-no-lockout-pilot)
 4. [Test 4: True 3-Process Zero-Trust Wire Split (Keys Stay on Workstation)](#test-4-true-3-process-zero-trust-wire-split-keys-stay-on-workstation)
@@ -15,17 +15,17 @@ This guide walks you through testing **CKKS-HAL-SSO** from zero-install live API
 
 ---
 
-## Test 1: Live Hosted Demo (Zero Install — 30 Seconds)
+## Test 1: Live Hosted Demo (Zero Install, 30 Seconds)
 
 You can inspect every cryptographic invariant right now against the live Cloud Run deployment (`https://ckkssso.cloud.run`).
 
-### Step 1.1 — Open the Visual Workbench & Simplified Overview
+### Step 1.1: Open the Visual Workbench & Simplified Overview
 - **Interactive Workbench:** https://ckkssso.cloud.run/
 - **Simplified Visual Explanation:** https://ckkssso.cloud.run/overview
 
 Try selecting **"Attack: Flip 1 bit of ciphertext (c₁)"** or **(c₂)** in the UI and clicking **Run Login** to watch HAL `CF13` abort before decryption.
 
-### Step 1.2 — Verify 128-Bit Post-Quantum Engine & OIDC Discovery
+### Step 1.2: Verify 128-Bit Post-Quantum Engine & OIDC Discovery
 ```bash
 # 1. Inspect OpenFHE 128-bit PQ parameters
 curl -s https://ckkssso.cloud.run/api/status | python3 -m json.tool | head -n 25
@@ -41,7 +41,7 @@ curl -s https://ckkssso.cloud.run/oauth2/jwks.json | python3 -m json.tool
 - `"security_level": "HEStd_128_quantum"`, `"ring_dimension": 16384`, `"total_log2_q": 110.0` (301 bits below the 411-bit quantum ceiling).
 - Discovery exposes `/oauth2/authorize`, `/oauth2/token`, `/oauth2/userinfo`, `/oauth2/jwks.json`, `/oauth2/uppresso/blind-eval`, `/api/cloud/enroll`, and `/api/cloud/eval`.
 
-### Step 1.3 — Run an Honest Login vs. a `c₂` Ciphertext Tamper Attack
+### Step 1.3: Run an Honest Login vs. a `c₂` Ciphertext Tamper Attack
 ```bash
 # Honest login (294,912 checks pass -> OpenFHE::Decrypt runs -> SD-JWT issued)
 curl -s -X POST https://ckkssso.cloud.run/api/sso/login \
@@ -114,14 +114,14 @@ Open http://127.0.0.1:8080 in your browser (or http://127.0.0.1:8080/oauth2/auth
 
 With the server running on `http://127.0.0.1:8080` (or `https://ckkssso.cloud.run`), test the full **OAuth 2.1 + PKCE `S256` + Shadow Mode** lifecycle:
 
-### Step 3.1 — Toggle Shadow Mode On (Safe Observe-Only Pilot)
+### Step 3.1: Toggle Shadow Mode On (Safe Observe-Only Pilot)
 ```bash
 curl -s -X POST http://127.0.0.1:8080/api/oidc/config \
   -H "Content-Type: application/json" \
   -d '{"enforcement_mode": "shadow"}' | python3 -m json.tool
 ```
 
-### Step 3.2 — Test a High-Risk Login in Shadow Mode vs. Enforce Mode
+### Step 3.2: Test a High-Risk Login in Shadow Mode vs. Enforce Mode
 ```bash
 # Generate a real PKCE S256 verifier + challenge
 python3 - <<'PY'
@@ -174,7 +174,7 @@ print("[Shadow - Tamper c1]", s3, "hal_verified:", tamper["hal_verified"], "decr
 PY
 ```
 
-### Step 3.3 — Inspect the 30-Day Shadow Pilot Telemetry Summary
+### Step 3.3: Inspect the 30-Day Shadow Pilot Telemetry Summary
 ```bash
 curl -s http://127.0.0.1:8080/api/oidc/shadow-log | python3 -m json.tool
 ```
@@ -191,12 +191,12 @@ This test runs **three physically separated processes** so no secret key ever en
 | **Process 2 (`idp-broker`, port `8080`)** | OAuth 2.1 / OIDC IdP + Oblivious P-256 UPPRESSO (`webapp/app.py`) | IdP ES256 signing key + per-user `k_uid` (never sees `x`, `b`, or `rp_id`) |
 | **Process 3 (`client_agent/agent.py`)** | Clinician workstation agent | `sk_CKKS`, `sk_HAL`, ES256 DPoP key, P-256 blinding scalar `r` |
 
-### Option A — Launch Servers via Docker Compose
+### Option A: Launch Servers via Docker Compose
 ```bash
 docker compose -f docker-compose.split.yml up --build -d
 ```
 
-### Option B — Launch Servers Natively (3 Terminals)
+### Option B: Launch Servers Natively (3 Terminals)
 ```bash
 # Terminal 1: Zero-Key Blind Cloud Evaluator (port 8081)
 cd webapp && ../.venv/bin/uvicorn cloud_eval_app:app --host 127.0.0.1 --port 8081
@@ -239,7 +239,7 @@ curl -s http://127.0.0.1:8081/api/cloud/status | python3 -m json.tool
 
 ## Test 5: Native C++ (`13/13`) & Python (`16/16`) Test Suites
 
-### Step 5.1 — Build & Run All 13 C++ Security Tests
+### Step 5.1: Build & Run All 15 C++ Security Tests
 ```bash
 cmake -S engine -B engine/build -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
@@ -252,7 +252,7 @@ You should see:
 ALL 13 C++ OPENFHE-CKKS + HARDENED HAL + WIRE-SPLIT SECURITY TESTS PASSED!
 ```
 
-### Step 5.2 — Run All 16 Python Integration Tests
+### Step 5.2: Run All 16 Python Integration Tests
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r webapp/requirements.txt pytest httpx
@@ -267,7 +267,7 @@ You should see **`16 passed`**, covering:
 - Shadow Mode vs. Enforce Mode (including the invariant that tampered ciphertexts still abort before decryption in Shadow Mode)
 - Full Phase B Wire-Split workstation agent against zero-key cloud endpoints
 
-### Step 5.3 — Reproduce Paper Benchmarks
+### Step 5.3: Reproduce Paper Benchmarks
 ```bash
 cd webapp && ../.venv/bin/python bench_jamia_paper.py
 ```

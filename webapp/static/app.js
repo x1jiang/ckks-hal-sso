@@ -1,5 +1,5 @@
 // CKKS-HAL-SSO Live 3-Zone Step-by-Step Zero-Trust Clinical Context Risk Simulator
-// Strict DOM construction (textContent / createElement) — zero innerHTML interpolation.
+// Strict DOM construction (textContent / createElement); zero innerHTML interpolation.
 
 const state = {
   probeScenario: "normal_shift",
