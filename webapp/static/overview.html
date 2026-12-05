@@ -233,12 +233,147 @@
   .anim > svg > g:nth-child(4){animation-delay:.21s}
   .anim > svg > g:nth-child(5){animation-delay:.28s}
   @keyframes slidein{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:none}}
+
+  /* ---- Interactive Step-by-Step Animated Story Theater ---- */
+  .theater{
+    background:var(--card);
+    border:1.8px solid var(--brand);
+    border-radius:18px;
+    padding:1.35rem 1.5rem 1.4rem;
+    margin-bottom:1.8rem;
+    box-shadow:0 10px 30px rgba(13,122,95,.09);
+  }
+  .theater-top{
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    gap:.8rem;
+    flex-wrap:wrap;
+    margin-bottom:.85rem;
+  }
+  .theater-title{display:flex;align-items:center;gap:.55rem}
+  .theater-badge{
+    display:inline-flex;align-items:center;gap:.35rem;
+    background:var(--brand-soft);color:var(--brand);
+    font-size:.76rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;
+    padding:.26rem .68rem;border-radius:999px;border:1px solid var(--line);
+  }
+  .live-dot{
+    width:7px;height:7px;border-radius:999px;background:var(--brand);
+    animation:pulseDot 1.6s ease-in-out infinite;
+  }
+  @keyframes pulseDot{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.4;transform:scale(.82)}}
+  .theater h2{font-size:1.22rem;letter-spacing:-.015em;color:var(--ink)}
+
+  .story-tabs{display:flex;gap:.45rem;flex-wrap:wrap}
+  .story-tab{
+    border:1.5px solid var(--line);background:var(--bg);color:var(--muted);
+    font:inherit;font-size:.83rem;font-weight:600;padding:.38rem .8rem;
+    border-radius:999px;cursor:pointer;transition:all .16s ease;
+  }
+  .story-tab:hover{border-color:var(--brand);color:var(--ink)}
+  .story-tab.active{background:var(--brand);border-color:var(--brand);color:#fff}
+  .story-tab.attack-tab.active{background:var(--bad);border-color:var(--bad);color:#fff}
+
+  .stage-wrap{
+    position:relative;
+    border-radius:14px;
+    overflow:hidden;
+    border:1.5px solid var(--line);
+    background:#f8fafc;
+  }
+  html[data-theme="night"] .stage-wrap{background:#f8fafc;border-color:var(--line)}
+  .stage-wrap svg{margin:0;padding:0;border-radius:0}
+
+  .actor-card{cursor:pointer;transition:opacity .3s ease,filter .3s ease}
+  .actor-card.dim{opacity:.52}
+  .actor-card.active{opacity:1;filter:drop-shadow(0 5px 12px rgba(13,122,95,.22))}
+  .actor-card.alert{opacity:1;filter:drop-shadow(0 5px 14px rgba(198,40,40,.32))}
+
+  .track-line{stroke:#cbd5e1;stroke-width:2.6;fill:none;stroke-linecap:round;transition:stroke .3s ease}
+  .track-line.active-ok{stroke:#0d7a5f;stroke-dasharray:8 6;animation:march 1.1s linear infinite}
+  .track-line.active-bad{stroke:#c62828;stroke-dasharray:8 6;animation:march .75s linear infinite}
+  @keyframes march{from{stroke-dashoffset:28}to{stroke-dashoffset:0}}
+
+  #anim-packet{
+    transition:transform .85s cubic-bezier(.22,1,.36,1),opacity .3s ease;
+  }
+  #anim-scan{
+    opacity:0;
+    transition:opacity .25s ease;
+  }
+  #anim-scan.on{
+    opacity:1;
+    animation:scanSweep 1.15s ease-in-out infinite alternate;
+  }
+  @keyframes scanSweep{from{transform:translateY(-20px)}to{transform:translateY(26px)}}
+  #anim-shield{
+    opacity:0;
+    transform-origin:504px 236px;
+    transition:opacity .25s ease,transform .35s cubic-bezier(.22,1,.36,1);
+    transform:scale(.6);
+  }
+  #anim-shield.show{opacity:1;transform:scale(1)}
+
+  #cloud-gears{transform-origin:704px 136px}
+  #cloud-gears.spin{animation:spinSlow 2.6s linear infinite}
+  @keyframes spinSlow{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+
+  .narration-bar{
+    margin-top:.85rem;
+    padding:.85rem 1.05rem;
+    border-radius:12px;
+    background:var(--bg);
+    border:1.5px solid var(--line);
+    border-left:4px solid var(--brand);
+    transition:border-color .25s ease;
+  }
+  .narration-bar.is-bad{border-left-color:var(--bad)}
+  .nar-head{
+    display:flex;justify-content:space-between;align-items:center;
+    gap:.6rem;flex-wrap:wrap;margin-bottom:.28rem;
+  }
+  .nar-step{font-size:.98rem;font-weight:700;color:var(--ink)}
+  .nar-shield-pill{
+    font-size:.77rem;font-weight:700;padding:.2rem .62rem;border-radius:999px;
+    background:var(--brand-soft);color:var(--brand);border:1px solid var(--line);
+  }
+  .narration-bar.is-bad .nar-shield-pill{background:var(--bad-soft);color:var(--bad);border-color:#fca5a5}
+  .nar-text{font-size:.94rem;color:var(--muted);line-height:1.5}
+
+  .stage-controls{
+    display:flex;justify-content:space-between;align-items:center;
+    gap:.7rem;flex-wrap:wrap;margin-top:.85rem;
+  }
+  .ctrl-btns{display:flex;gap:.4rem;flex-wrap:wrap}
+  .ctrl-btn{
+    border:1.5px solid var(--line);background:var(--bg);color:var(--ink);
+    font:inherit;font-size:.83rem;font-weight:600;padding:.38rem .78rem;
+    border-radius:8px;cursor:pointer;transition:all .15s ease;
+  }
+  .ctrl-btn:hover{border-color:var(--brand);color:var(--brand)}
+  .ctrl-btn.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+  .ctrl-btn.primary:hover{opacity:.92;color:#fff}
+
+  .beat-pills{display:flex;gap:.32rem;flex-wrap:wrap}
+  .beat-pill{
+    border:1.5px solid var(--line);background:var(--bg);color:var(--muted);
+    font:inherit;font-size:.78rem;font-weight:700;padding:.28rem .58rem;
+    border-radius:999px;cursor:pointer;transition:all .15s ease;
+  }
+  .beat-pill:hover{border-color:var(--brand2);color:var(--ink)}
+  .beat-pill.active{background:var(--brand2);border-color:var(--brand2);color:#fff}
+  .beat-pill.done{border-color:var(--brand);color:var(--brand)}
+  .beat-pill.blocked{background:var(--bad);border-color:var(--bad);color:#fff}
+
   @media print{
-    .topbar,.bottom-cta{display:none}
+    .topbar,.bottom-cta,.story-tabs,.stage-controls{display:none}
     .anim > svg > g{animation:none!important;opacity:1!important;transform:none!important}
+    .track-line,#cloud-gears,#anim-scan,.live-dot{animation:none!important}
   }
   @media (prefers-reduced-motion: reduce){
-    .anim > svg > g{animation:none!important}
+    .anim > svg > g,.track-line,#cloud-gears,#anim-scan,.live-dot{animation:none!important}
+    #anim-packet,#anim-shield{transition:none!important}
   }
 
   .glossary{
@@ -292,6 +427,185 @@
   <aside class="context-box" aria-label="Cryptographic transition context">
     <strong>Why this matters now (engineering over panic):</strong> In December 2026, the US NSA urged accelerated CNSA 2.0 post-quantum migration away from legacy RSA and elliptic-curve cryptography, echoed by an ONCD/NSA/CISA advisory and major technology providers (<a href="https://www.bbc.com/news/articles/cm9w9xrkqk5no" target="_blank" rel="noopener noreferrer">BBC News</a>; Cloudflare pulling its full PQC target forward from 2029 to 2027), alongside NIST IR 8547 (October 2026 final; 2030/2035) and UK NCSC (2031). Days earlier (Nov 30, 2026), Anthropic released Lean-4-formalized quantum algorithms targeting structured lattices, evaluated by the independent 21-member <a href="https://cirg.org/statements/1/" target="_blank" rel="noopener noreferrer">CIRG</a> as strictly <em>galactic</em> (asymptotic only, zero classical speedup, and zero quantum speedup against unstructured plain LWE). Because clinical and genomic records stay sensitive for decades, healthcare teams need concrete, testable post-quantum architectures today, not hype. This demonstration shows native verifiable lattice-based risk compute running on warm commodity cloud hardware in under 42 ms.
   </aside>
+
+  <!-- INTERACTIVE ANIMATED STORY THEATER -->
+  <section class="theater" id="animated-story" aria-label="Interactive animated explanation of CKKS-HAL-SSO">
+    <div class="theater-top">
+      <div class="theater-title">
+        <span class="theater-badge"><span class="live-dot" aria-hidden="true"></span> Animated Walkthrough</span>
+        <h2>Watch How Every Login Is Protected, Step by Step</h2>
+      </div>
+      <div class="story-tabs" role="tablist" aria-label="Choose an animated scenario">
+        <button type="button" class="story-tab active" data-story="normal" role="tab" aria-selected="true">1. Normal Login</button>
+        <button type="button" class="story-tab attack-tab" data-story="forge" role="tab" aria-selected="false">2. Hacked Cloud Attack</button>
+        <button type="button" class="story-tab attack-tab" data-story="stolen" role="tab" aria-selected="false">3. Stolen Token Attack</button>
+      </div>
+    </div>
+
+    <div class="stage-wrap">
+      <svg id="story-svg" viewBox="0 0 840 342" role="img" aria-label="Animated step-by-step diagram showing Clinician Workstation, Blindfolded Hospital IdP, Untrusted Cloud, HAL Seal Gate, and EHR/EPCS Portal">
+        <defs>
+          <marker id="st-arr-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+            <path d="M0 1 L9 5 L0 9 z" fill="#0d7a5f"/>
+          </marker>
+          <marker id="st-arr-r" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+            <path d="M0 1 L9 5 L0 9 z" fill="#c62828"/>
+          </marker>
+          <marker id="st-arr-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+            <path d="M0 1 L9 5 L0 9 z" fill="#94a3b8"/>
+          </marker>
+        </defs>
+
+        <!-- Clean canvas background -->
+        <rect width="840" height="342" fill="#f8fafc"/>
+
+        <!-- Subtle trust zone labels -->
+        <rect x="14" y="12" width="218" height="316" rx="14" fill="#ecfdf5" fill-opacity="0.55" stroke="#a7f3d0" stroke-width="1.3"/>
+        <text x="123" y="30" text-anchor="middle" font-size="9.6" font-weight="700" fill="#065f46" letter-spacing="0.04em">TRUSTED WORKSTATION</text>
+
+        <rect x="246" y="12" width="290" height="162" rx="14" fill="#ffffff" fill-opacity="0.7" stroke="#cbd5e1" stroke-width="1.3" stroke-dasharray="5 4"/>
+        <text x="391" y="30" text-anchor="middle" font-size="9.6" font-weight="700" fill="#475569" letter-spacing="0.04em">CURIOUS HOSPITAL IDP (BLINDFOLDED)</text>
+
+        <rect x="550" y="12" width="276" height="162" rx="14" fill="#fef2f2" fill-opacity="0.45" stroke="#fca5a5" stroke-width="1.3" stroke-dasharray="5 4"/>
+        <text x="688" y="30" text-anchor="middle" font-size="9.6" font-weight="700" fill="#991b1b" letter-spacing="0.04em">UNTRUSTED CLOUD (CAN BE HACKED)</text>
+
+        <!-- Connecting flow paths -->
+        <!-- Track 1: Workstation -> IdP -->
+        <path id="trk-1" class="track-line" d="M 222 104 L 272 104" marker-end="url(#st-arr-m)"/>
+        <!-- Track 2: IdP -> Cloud -->
+        <path id="trk-2" class="track-line" d="M 518 104 L 568 104" marker-end="url(#st-arr-m)"/>
+        <!-- Track 3: Cloud -> HAL Seal Gate (return path) -->
+        <path id="trk-3" class="track-line" d="M 688 164 L 688 186 L 392 186 L 392 204" marker-end="url(#st-arr-m)"/>
+        <!-- Track 4: HAL Seal Gate -> Target Portal -->
+        <path id="trk-4" class="track-line" d="M 518 258 L 574 258" marker-end="url(#st-arr-m)"/>
+        <!-- Track 5: Workstation -> HAL Gate (local secret key check) -->
+        <path id="trk-5" class="track-line" d="M 222 258 L 266 258" marker-end="url(#st-arr-m)"/>
+
+        <!-- ACTOR 1: Clinician + Workstation -->
+        <g id="act-workstation" class="actor-card" data-beat="1" tabindex="0" role="button" aria-label="Jump to Beat 1: Workstation">
+          <rect x="26" y="42" width="194" height="274" rx="12" fill="#ffffff" stroke="#0d7a5f" stroke-width="1.8"/>
+          <!-- Sketch clinician icon -->
+          <circle cx="62" cy="70" r="13" fill="#d1fae5" stroke="#0d7a5f" stroke-width="1.6"/>
+          <path d="M44 102 C44 87 80 87 80 102" fill="#d1fae5" stroke="#0d7a5f" stroke-width="1.6"/>
+          <text x="92" y="69" font-size="13" font-weight="700" fill="#0f172a">Clinician</text>
+          <text x="92" y="85" font-size="10.5" fill="#475569">Workstation (t = 0)</text>
+
+          <!-- 5 weighted local clue bars -->
+          <rect x="38" y="112" width="170" height="106" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+          <text x="48" y="129" font-size="10" font-weight="700" fill="#065f46">5 Local Clues (scaled √wᵢ)</text>
+          <g font-size="9.5" fill="#334155" class="mono">
+            <text x="48" y="146">Wi-Fi VLAN</text><rect x="128" y="138" width="68" height="8" rx="3" fill="#0d7a5f"/>
+            <text x="48" y="162">MDM + Disk</text><rect x="128" y="154" width="70" height="8" rx="3" fill="#0d7a5f"/>
+            <text x="48" y="178">MFA Fresh</text><rect x="128" y="170" width="64" height="8" rx="3" fill="#0d7a5f"/>
+            <text x="48" y="194">Shift Hours</text><rect x="128" y="186" width="62" height="8" rx="3" fill="#0d7a5f"/>
+            <text x="48" y="210">HW Key/TLS</text><rect x="128" y="202" width="69" height="8" rx="3" fill="#0d7a5f"/>
+          </g>
+
+          <!-- Local Key Safe -->
+          <rect x="38" y="228" width="170" height="76" rx="8" fill="#0f172a" stroke="#34d399" stroke-width="1.4"/>
+          <text x="123" y="248" text-anchor="middle" font-size="10.5" font-weight="700" fill="#6ee7b7">LOCAL KEY VAULT</text>
+          <text x="123" y="266" text-anchor="middle" font-size="9.6" fill="#e2e8f0" class="mono">sk_CKKS · sk_HAL · DPoP</text>
+          <text x="123" y="286" text-anchor="middle" font-size="9.5" fill="#94a3b8">Never leaves this desk</text>
+        </g>
+
+        <!-- ACTOR 2: Blindfolded Hospital IdP -->
+        <g id="act-idp" class="actor-card" data-beat="2" tabindex="0" role="button" aria-label="Jump to Beat 3: Hospital IdP">
+          <rect x="274" y="42" width="242" height="120" rx="12" fill="#ffffff" stroke="#64748b" stroke-width="1.7"/>
+          <text x="395" y="64" text-anchor="middle" font-size="13" font-weight="700" fill="#0f172a">Hospital IdP Gate</text>
+          <rect x="288" y="74" width="104" height="74" rx="8" fill="#eff6ff" stroke="#93c5fd"/>
+          <text x="340" y="94" text-anchor="middle" font-size="10.2" font-weight="700" fill="#1e3a5f">DPoP Check</text>
+          <text id="idp-dpop-txt" x="340" y="112" text-anchor="middle" font-size="9.4" fill="#334155">Hardware key</text>
+          <text id="idp-dpop-sub" x="340" y="128" text-anchor="middle" font-size="9.4" font-weight="700" fill="#0d7a5f">match required</text>
+
+          <rect x="400" y="74" width="104" height="74" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+          <text x="452" y="94" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0f172a">UPPRESSO</text>
+          <text x="452" y="112" text-anchor="middle" font-size="9.4" fill="#475569">Portal hidden:</text>
+          <text x="452" y="128" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0d7a5f" class="mono">PID_RP mask</text>
+        </g>
+
+        <!-- ACTOR 3: Untrusted Cloud Risk Engine -->
+        <g id="act-cloud" class="actor-card" data-beat="3" tabindex="0" role="button" aria-label="Jump to Beat 4: Untrusted Cloud">
+          <rect x="570" y="42" width="242" height="120" rx="12" fill="#ffffff" stroke="#ef4444" stroke-width="1.7"/>
+          <text x="691" y="64" text-anchor="middle" font-size="13" font-weight="700" fill="#0f172a">Untrusted Cloud</text>
+          <!-- Baseline cylinder -->
+          <path d="M582 84 C582 77 648 77 648 84 L648 142 C648 149 582 149 582 142 Z" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+          <ellipse cx="615" cy="84" rx="33" ry="6" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.2"/>
+          <text x="615" y="109" text-anchor="middle" font-size="9.4" font-weight="700" fill="#334155">Locked</text>
+          <text x="615" y="122" text-anchor="middle" font-size="9.4" font-weight="700" fill="#334155">Baseline</text>
+          <text x="615" y="137" text-anchor="middle" font-size="8.6" fill="#0d7a5f" class="mono">ct_base</text>
+
+          <!-- Blind math box -->
+          <rect x="658" y="76" width="142" height="74" rx="8" fill="#0f172a" stroke="#34d399"/>
+          <g id="cloud-gears" opacity="0.22">
+            <circle cx="704" cy="136" r="14" fill="none" stroke="#6ee7b7" stroke-width="3" stroke-dasharray="4 3"/>
+          </g>
+          <text id="cloud-mode-lbl" x="729" y="96" text-anchor="middle" font-size="10" font-weight="700" fill="#6ee7b7">Math in the Dark</text>
+          <text id="cloud-hex-lbl" x="729" y="114" text-anchor="middle" font-size="9.5" fill="#e2e8f0" class="mono">Σ wᵢ(xᵢ−bᵢ)²</text>
+          <text id="cloud-sub-lbl" x="729" y="132" text-anchor="middle" font-size="8.9" fill="#94a3b8">Sees 0 plaintext</text>
+        </g>
+
+        <!-- ACTOR 4: HAL CF13 Verify-Before-Decrypt Gate -->
+        <g id="act-hal" class="actor-card" data-beat="4" tabindex="0" role="button" aria-label="Jump to Beat 5: HAL Seal Gate">
+          <rect x="268" y="206" width="248" height="110" rx="12" fill="#ecfdf5" stroke="#0d7a5f" stroke-width="2.2"/>
+          <text x="392" y="229" text-anchor="middle" font-size="13" font-weight="700" fill="#065f46">HAL Seal Check Gate</text>
+          <text x="392" y="246" text-anchor="middle" font-size="10" fill="#334155">Checks wax seal BEFORE unlocking</text>
+          <rect x="284" y="256" width="216" height="46" rx="8" fill="#ffffff" stroke="#34d399"/>
+          <text id="hal-stat-main" x="392" y="275" text-anchor="middle" font-size="10.8" font-weight="700" fill="#0d7a5f" class="mono">294,912 checks (c₀,c₁,c₂)</text>
+          <text id="hal-stat-sub" x="392" y="292" text-anchor="middle" font-size="9.5" fill="#475569">Forgery chance &lt; 1 in 2¹⁴⁷</text>
+          <!-- Animated scan beam -->
+          <rect id="anim-scan" x="288" y="264" width="208" height="6" rx="3" fill="#10b981" fill-opacity="0.45"/>
+        </g>
+
+        <!-- ACTOR 5: Target Portal (EHR / EPCS) -->
+        <g id="act-portal" class="actor-card" data-beat="5" tabindex="0" role="button" aria-label="Jump to Beat 6: EHR Portal">
+          <rect id="portal-box" x="576" y="206" width="236" height="110" rx="12" fill="#ffffff" stroke="#1e3a5f" stroke-width="2"/>
+          <text id="portal-name" x="694" y="231" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0f172a">Clinical EHR / EPCS</text>
+          <!-- Lock status badge -->
+          <rect id="portal-pill" x="596" y="244" width="196" height="32" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+          <text id="portal-status" x="694" y="264" text-anchor="middle" font-size="11" font-weight="700" fill="#475569">Waiting for verified pass...</text>
+          <text id="portal-privacy" x="694" y="298" text-anchor="middle" font-size="9.8" fill="#64748b">Receives only 1-bit Yes/No + pairwise ID</text>
+        </g>
+
+        <!-- MOVING ANIMATED SEALED PACKET (glides cleanly along the highway lanes without covering text) -->
+        <g id="anim-packet" style="transform:translate(248px,186px)">
+          <rect id="pkt-bg" x="-64" y="-20" width="128" height="40" rx="10" fill="#0f172a" stroke="#34d399" stroke-width="2.2"/>
+          <text id="pkt-title" x="0" y="-3" text-anchor="middle" font-size="9.6" font-weight="700" fill="#6ee7b7" class="mono">LOCKED BOX</text>
+          <text id="pkt-sub" x="0" y="11" text-anchor="middle" font-size="8.6" fill="#e2e8f0">CKKS + HAL Seal</text>
+        </g>
+
+        <!-- CRIMSON BLOCK SHIELD (appears on attack interception) -->
+        <g id="anim-shield">
+          <circle cx="504" cy="236" r="24" fill="#c62828" stroke="#ffffff" stroke-width="3"/>
+          <text x="504" y="244" text-anchor="middle" font-size="22" font-weight="800" fill="#ffffff">✕</text>
+        </g>
+      </svg>
+    </div>
+
+    <div class="narration-bar" id="nar-bar" aria-live="polite">
+      <div class="nar-head">
+        <span class="nar-step" id="nar-step">Step 1 of 6: Why lock the clues before leaving the desk?</span>
+        <span class="nar-shield-pill" id="nar-pill">Protection: Local-only keys</span>
+      </div>
+      <p class="nar-text" id="nar-text">A doctor opens EHR or EPCS; instead of sending private clues to a cloud vendor, the workstation prepares a sealed post-quantum box.</p>
+    </div>
+
+    <div class="stage-controls">
+      <div class="ctrl-btns">
+        <button type="button" class="ctrl-btn primary" id="btn-story-play">Pause</button>
+        <button type="button" class="ctrl-btn" id="btn-story-prev">Back</button>
+        <button type="button" class="ctrl-btn" id="btn-story-next">Next</button>
+        <button type="button" class="ctrl-btn" id="btn-story-replay">Replay</button>
+      </div>
+      <div class="beat-pills" id="beat-pills" role="group" aria-label="Walkthrough steps">
+        <button type="button" class="beat-pill active" data-beat="0">1. Goal</button>
+        <button type="button" class="beat-pill" data-beat="1">2. Lock 5 Clues</button>
+        <button type="button" class="beat-pill" data-beat="2">3. Hide Portal</button>
+        <button type="button" class="beat-pill" data-beat="3">4. Blind Math</button>
+        <button type="button" class="beat-pill" data-beat="4">5. Check Seal</button>
+        <button type="button" class="beat-pill" data-beat="5">6. 1-Bit Pass</button>
+      </div>
+    </div>
+  </section>
 
   <!-- STEP 1 -->
   <section class="step" id="step-1">
@@ -866,6 +1180,567 @@
       });
     });
   });
+
+  /* ---- Interactive Step-by-Step Animated Story Controller ---- */
+  (function () {
+    var STORIES = {
+      normal: [
+        {
+          step: 'Step 1 of 6: What is CKKS-HAL-SSO?',
+          pill: 'Protection: Zero plaintext sent',
+          text: 'Think of a locked puzzle box with a wax seal: the hospital checks if a clinician login is safe without letting any cloud server read private clues or fake the answer.',
+          pos: [248, 186],
+          pktTitle: '5 LOCAL CLUES',
+          pktSub: 'Ready to seal locally',
+          pktColor: '#0f172a',
+          pktStroke: '#34d399',
+          activeActors: ['act-workstation'],
+          tracks: [],
+          portalTxt: 'Waiting for verified pass...',
+          portalBg: '#f1f5f9',
+          portalInk: '#475569',
+          cloudLbl: 'Math in the Dark',
+          cloudHex: 'Σ wᵢ(xᵢ−bᵢ)²',
+          cloudSub: 'Sees 0 plaintext',
+          halMain: '294,912 checks (c₀,c₁,c₂)',
+          halSub: 'Forgery chance < 1 in 2¹⁴⁷',
+          idpSub: 'match required',
+          idpBad: false,
+          scan: false,
+          spin: false,
+          shield: false,
+          isBad: false
+        },
+        {
+          step: 'Step 2 of 6: Lock 5 local clues and stamp a wax seal',
+          pill: 'Protection: 128-bit PQ CKKS + HAL MAC',
+          text: 'At login time (t = 0), the workstation weighs 5 local OS clues by √wᵢ, locks them in a 128-bit post-quantum box (CKKS), and stamps a 147-bit tamper seal (HAL). Secret keys never leave the desk.',
+          pos: [248, 104],
+          pktTitle: 'LOCKED BOX',
+          pktSub: 'CKKS + HAL (6.6 ms)',
+          pktColor: '#065f46',
+          pktStroke: '#34d399',
+          activeActors: ['act-workstation'],
+          tracks: ['trk-1:ok'],
+          portalTxt: 'Waiting for verified pass...',
+          portalBg: '#f1f5f9',
+          portalInk: '#475569',
+          cloudLbl: 'Math in the Dark',
+          cloudHex: 'Σ wᵢ(xᵢ−bᵢ)²',
+          cloudSub: 'Sees 0 plaintext',
+          halMain: '294,912 checks (c₀,c₁,c₂)',
+          halSub: 'Forgery chance < 1 in 2¹⁴⁷',
+          idpSub: 'match required',
+          idpBad: false,
+          scan: false,
+          spin: false,
+          shield: false,
+          isBad: false
+        },
+        {
+          step: 'Step 3 of 6: Verify hardware key while blindfolding the Hospital IdP',
+          pill: 'Protection: RFC 9449 DPoP + UPPRESSO',
+          text: 'The workstation signs with its hardware key (DPoP) and hides the portal name under a one-time mask (PID_RP). The Hospital IdP verifies the key without knowing whether EHR, EPCS, or REDCap is opening.',
+          pos: [544, 104],
+          pktTitle: 'MASKED TOKEN',
+          pktSub: 'DPoP OK · PID_RP',
+          pktColor: '#1e3a5f',
+          pktStroke: '#60a5fa',
+          activeActors: ['act-idp'],
+          tracks: ['trk-1:ok', 'trk-2:ok'],
+          portalTxt: 'Waiting for verified pass...',
+          portalBg: '#f1f5f9',
+          portalInk: '#475569',
+          cloudLbl: 'Math in the Dark',
+          cloudHex: 'Σ wᵢ(xᵢ−bᵢ)²',
+          cloudSub: 'Sees 0 plaintext',
+          halMain: '294,912 checks (c₀,c₁,c₂)',
+          halSub: 'Forgery chance < 1 in 2¹⁴⁷',
+          idpSub: 'DPoP PASS',
+          idpBad: false,
+          scan: false,
+          spin: false,
+          shield: false,
+          isBad: false
+        },
+        {
+          step: 'Step 4 of 6: Untrusted cloud scores risk through locked gloves',
+          pill: 'Protection: Blind Homomorphic Math',
+          text: 'The cloud sees only scrambled lattice numbers (0e689e84...). Using exact depth-1 math (EvalMultNoRelin), it compares the locked clues to the locked baseline and updates the HAL seal in 10.6 ms.',
+          pos: [688, 186],
+          pktTitle: '0e689e84…',
+          pktSub: 'Blind Eval (10.6 ms)',
+          pktColor: '#0f172a',
+          pktStroke: '#34d399',
+          activeActors: ['act-cloud'],
+          tracks: ['trk-2:ok', 'trk-3:ok'],
+          portalTxt: 'Waiting for verified pass...',
+          portalBg: '#f1f5f9',
+          portalInk: '#475569',
+          cloudLbl: 'Computing Blindly…',
+          cloudHex: '0e689e84 → 9f2c1b',
+          cloudSub: 'Zero clues or score seen',
+          halMain: '294,912 checks (c₀,c₁,c₂)',
+          halSub: 'Forgery chance < 1 in 2¹⁴⁷',
+          idpSub: 'DPoP PASS',
+          idpBad: false,
+          scan: false,
+          spin: true,
+          shield: false,
+          isBad: false
+        },
+        {
+          step: 'Step 5 of 6: Check the wax seal BEFORE opening the lock',
+          pill: 'Protection: Verify-Before-Decrypt',
+          text: 'Back at the workstation, the HAL Gate checks all 294,912 equations across (c₀, c₁, c₂) and pins decoding metadata locally. Because the cloud behaved honestly, the seal passes in 17.4 ms.',
+          pos: [392, 186],
+          pktTitle: 'SEAL VERIFIED',
+          pktSub: '294,912 checks PASS',
+          pktColor: '#0d7a5f',
+          pktStroke: '#a7f3d0',
+          activeActors: ['act-hal', 'act-workstation'],
+          tracks: ['trk-3:ok', 'trk-5:ok', 'trk-4:ok'],
+          portalTxt: 'Seal verified; unlocking…',
+          portalBg: '#ecfdf5',
+          portalInk: '#065f46',
+          cloudLbl: 'Math in the Dark',
+          cloudHex: 'Σ wᵢ(xᵢ−bᵢ)²',
+          cloudSub: 'Sees 0 plaintext',
+          halMain: 'SEAL PASS (17.4 ms)',
+          halSub: 'Safe to call OpenFHE::Decrypt',
+          idpSub: 'DPoP PASS',
+          idpBad: false,
+          scan: true,
+          spin: false,
+          shield: false,
+          isBad: false
+        },
+        {
+          step: 'Step 6 of 6: Unlock locally and hand the portal a 1-bit Yes/No pass',
+          pill: 'Protection: Minimal RFC 9901 SD-JWT',
+          text: 'The workstation unlocks the exact risk score locally (0.0001 ≤ 0.15) and sends the EHR portal only {risk_cleared: true} plus a portal-unique ID. Zero Wi-Fi, MDM, MFA, or shift clues are shared.',
+          pos: [546, 258],
+          pktTitle: 'risk_cleared: true',
+          pktSub: '1-bit SD-JWT pass',
+          pktColor: '#0d7a5f',
+          pktStroke: '#ffffff',
+          activeActors: ['act-portal'],
+          tracks: ['trk-4:ok'],
+          portalTxt: 'ACCESS GRANTED (Risk 0.0001)',
+          portalBg: '#ecfdf5',
+          portalInk: '#065f46',
+          cloudLbl: 'Math in the Dark',
+          cloudHex: 'Σ wᵢ(xᵢ−bᵢ)²',
+          cloudSub: 'Sees 0 plaintext',
+          halMain: 'SEAL PASS (17.4 ms)',
+          halSub: 'Decrypt ran locally (2.9 ms)',
+          idpSub: 'DPoP PASS',
+          idpBad: false,
+          scan: false,
+          spin: false,
+          shield: false,
+          isBad: false
+        }
+      ],
+      forge: [
+        {
+          step: 'Attack Step 1 of 6: A stolen login arrives at 3 AM',
+          pill: 'Threat: Hacked cloud tries to help attacker',
+          text: 'Suppose an attacker steals credentials from an unmanaged laptop at 3 AM and ALSO compromises the external cloud risk server to force a fake "safe" score.',
+          pos: [248, 186],
+          pktTitle: 'STOLEN 3 AM',
+          pktSub: 'High-risk clues locked',
+          pktColor: '#7f1d1d',
+          pktStroke: '#fca5a5',
+          activeActors: ['act-workstation'],
+          tracks: [],
+          portalTxt: 'EPCS Vault Locked',
+          portalBg: '#f1f5f9',
+          portalInk: '#475569',
+          cloudLbl: 'Compromised Cloud',
+          cloudHex: 'Waiting to tamper…',
+          cloudSub: 'Adversary controls server',
+          halMain: '294,912 checks (c₀,c₁,c₂)',
+          halSub: 'Watching for broken seals',
+          idpSub: 'match required',
+          idpBad: false,
+          scan: false,
+          spin: false,
+          shield: false,
+          isBad: true
+        },
+        {
+          step: 'Attack Step 2 of 6: Clues are sealed with the workstation HAL key',
+          pill: 'Protection: Secret HAL key stays off-cloud',
+          text: 'The workstation encrypts the login clues and stamps the HAL CF13 tag bound to this exact session ID (D_session). Even a hacked cloud cannot read sk_HAL.',
+          pos: [248, 104],
+          pktTitle: 'SEALED + BOUND',
+          pktSub: 'Bound to D_session',
+          pktColor: '#065f46',
+          pktStroke: '#34d399',
+          activeActors: ['act-workstation'],
+          tracks: ['trk-1:ok'],
+          portalTxt: 'EPCS Vault Locked',
+          portalBg: '#f1f5f9',
+          portalInk: '#475569',
+          cloudLbl: 'Compromised Cloud',
+          cloudHex: 'Cannot read sk_HAL',
+          cloudSub: 'Adversary controls server',
+          halMain: '294,912 checks (c₀,c₁,c₂)',
+          halSub: 'Watching for broken seals',
+          idpSub: 'match required',
+          idpBad: false,
+          scan: false,
+          spin: false,
+          shield: false,
+          isBad: false
+        },
+        {
+          step: 'Attack Step 3 of 6: Packet passes the IdP to the compromised cloud',
+          pill: 'Protection: Session-bound dataset ID',
+          text: 'The blinded request reaches the cloud with a single-use session tag so old low-risk results from earlier logins cannot be replayed.',
+          pos: [544, 104],
+          pktTitle: 'D_session TAG',
+          pktSub: 'Single-use session ID',
+          pktColor: '#1e3a5f',
+          pktStroke: '#60a5fa',
+          activeActors: ['act-idp'],
+          tracks: ['trk-1:ok', 'trk-2:ok'],
+          portalTxt: 'EPCS Vault Locked',
+          portalBg: '#f1f5f9',
+          portalInk: '#475569',
+          cloudLbl: 'Compromised Cloud',
+          cloudHex: 'Preparing fake Enc(0)',
+          cloudSub: 'Tries to forge Risk = 0.00',
+          halMain: '294,912 checks (c₀,c₁,c₂)',
+          halSub: 'Watching for broken seals',
+          idpSub: 'DPoP PASS',
+          idpBad: false,
+          scan: false,
+          spin: false,
+          shield: false,
+          isBad: false
+        },
+        {
+          step: 'Attack Step 4 of 6: Hacked cloud swaps in a fake Risk = 0.00 box!',
+          pill: 'Attack: Forged Enc(0) / 1-bit flip',
+          text: 'The malicious cloud discards the real risk calculation and substitutes a forged encryption of zero (Risk = 0.00) or flips 1 bit in (c₀, c₁, c₂) to sneak past EPCS.',
+          pos: [688, 186],
+          pktTitle: 'FAKE Risk=0.00',
+          pktSub: 'Forged Enc(0) swap!',
+          pktColor: '#c62828',
+          pktStroke: '#fecaca',
+          activeActors: ['act-cloud'],
+          tracks: ['trk-2:bad', 'trk-3:bad'],
+          portalTxt: 'EPCS Vault Locked',
+          portalBg: '#fef2f2',
+          portalInk: '#991b1b',
+          cloudLbl: 'ATTACK INJECTED!',
+          cloudHex: 'Swapped fake Enc(0)',
+          cloudSub: 'Missing valid HAL proof',
+          halMain: '294,912 checks (c₀,c₁,c₂)',
+          halSub: 'Incoming forged payload',
+          idpSub: 'DPoP PASS',
+          idpBad: false,
+          scan: false,
+          spin: true,
+          shield: false,
+          isBad: true
+        },
+        {
+          step: 'Attack Step 5 of 6: HAL Seal Gate detects the forgery and SLAMS SHUT!',
+          pill: 'BLOCKED: 0 / 100 Adversarial Decrypts',
+          text: 'Without the workstation secret sk_HAL, the hacked cloud cannot forge the 147-bit wax seal. HAL fails in constant time (18.1 ms) and aborts BEFORE OpenFHE::Decrypt is ever called.',
+          pos: [392, 186],
+          pktTitle: 'SEAL BROKEN!',
+          pktSub: 'ABORT · 0 decrypts',
+          pktColor: '#c62828',
+          pktStroke: '#ffffff',
+          activeActors: ['act-hal'],
+          tracks: ['trk-3:bad', 'trk-5:ok'],
+          portalTxt: 'EPCS BLOCKED (0 decrypts)',
+          portalBg: '#fef2f2',
+          portalInk: '#991b1b',
+          cloudLbl: 'ATTACK DEFEATED',
+          cloudHex: 'Forgery rejected',
+          cloudSub: '0 feedback returned',
+          halMain: 'HARD ABORT · SEAL INVALID',
+          halSub: 'OpenFHE::Decrypt NEVER called',
+          idpSub: 'DPoP PASS',
+          idpBad: false,
+          scan: true,
+          spin: false,
+          shield: true,
+          isBad: true
+        },
+        {
+          step: 'Attack Step 6 of 6: EPCS portal stays completely locked (0 SD-JWTs issued)',
+          pill: 'Result: 100 / 100 Attacks Blocked',
+          text: 'No decryption happens, zero approximation feedback leaks back to the attacker, and no SD-JWT is issued. Every 1-bit flip, forged Enc(0), replay, and tag tamper stops at Step 5.',
+          pos: [392, 186],
+          pktTitle: 'BLOCKED 100%',
+          pktSub: '0 SD-JWTs · EPCS safe',
+          pktColor: '#991b1b',
+          pktStroke: '#fca5a5',
+          activeActors: ['act-hal', 'act-portal'],
+          tracks: [],
+          portalTxt: 'PROTECTED · ACCESS DENIED',
+          portalBg: '#fef2f2',
+          portalInk: '#991b1b',
+          cloudLbl: 'ATTACK DEFEATED',
+          cloudHex: 'Zero key leakage',
+          cloudSub: '100/100 blocked',
+          halMain: 'HARD ABORT · SEAL INVALID',
+          halSub: '0 / 100 forged decrypts',
+          idpSub: 'DPoP PASS',
+          idpBad: false,
+          scan: false,
+          spin: false,
+          shield: true,
+          isBad: true
+        }
+      ],
+      stolen: [
+        {
+          step: 'Token Theft Step 1 of 3: Attacker steals a copied OAuth access token',
+          pill: 'Threat: Stolen bearer token replay',
+          text: 'An attacker copies a clinician access token onto an outside laptop, hoping to replay it against the hospital cloud risk service without owning the workstation hardware key.',
+          pos: [248, 104],
+          pktTitle: 'STOLEN TOKEN',
+          pktSub: 'Wrong DPoP key',
+          pktColor: '#c62828',
+          pktStroke: '#fecaca',
+          activeActors: ['act-workstation'],
+          tracks: ['trk-1:bad'],
+          portalTxt: 'Portal Vault Locked',
+          portalBg: '#f1f5f9',
+          portalInk: '#475569',
+          cloudLbl: 'Untrusted Cloud',
+          cloudHex: 'Never even reached',
+          cloudSub: '0.0 ms HE compute spent',
+          halMain: '294,912 checks (c₀,c₁,c₂)',
+          halSub: 'Standby',
+          idpSub: 'Checking jkt + ath…',
+          idpBad: false,
+          scan: false,
+          spin: false,
+          shield: false,
+          isBad: true
+        },
+        {
+          step: 'Token Theft Step 2 of 3: Hardware key thumbprint (jkt) fails immediately!',
+          pill: 'BLOCKED in 0.0 ms at RFC 9449 DPoP Gate',
+          text: 'Every token is cryptographically bound to the real workstation hardware key thumbprint (cnf.jkt). Because the thief signs with the wrong key, the IdP rejects it fail-closed in 0.0 ms.',
+          pos: [392, 186],
+          pktTitle: 'DPoP MISMATCH',
+          pktSub: 'Blocked in 0.0 ms!',
+          pktColor: '#c62828',
+          pktStroke: '#ffffff',
+          activeActors: ['act-idp'],
+          tracks: ['trk-1:bad'],
+          portalTxt: 'PROTECTED · BLOCKED',
+          portalBg: '#fef2f2',
+          portalInk: '#991b1b',
+          cloudLbl: 'Untrusted Cloud',
+          cloudHex: 'Never invoked (0 ms)',
+          cloudSub: 'Protected against DoS',
+          halMain: 'Never invoked',
+          halSub: 'Stopped upstream at IdP',
+          idpSub: 'BLOCKED (0.0 ms)',
+          idpBad: true,
+          scan: false,
+          spin: false,
+          shield: false,
+          isBad: true
+        },
+        {
+          step: 'Token Theft Step 3 of 3: OpenFHE is never wasted and portals stay locked',
+          pill: 'Result: 20 / 20 Stolen Tokens Stopped',
+          text: 'Stopping stolen tokens at the DPoP gate protects both clinician accounts and cloud CPU budgets (zero OpenFHE calls executed). Click "1. Normal Login" or "2. Hacked Cloud Attack" to compare.',
+          pos: [392, 186],
+          pktTitle: '0.0 ms REJECT',
+          pktSub: '20/20 tokens blocked',
+          pktColor: '#991b1b',
+          pktStroke: '#fca5a5',
+          activeActors: ['act-idp', 'act-portal'],
+          tracks: [],
+          portalTxt: 'PROTECTED · 0 SD-JWTs',
+          portalBg: '#fef2f2',
+          portalInk: '#991b1b',
+          cloudLbl: 'Untrusted Cloud',
+          cloudHex: 'Never invoked (0 ms)',
+          cloudSub: 'Zero plaintext or CPU used',
+          halMain: 'Never invoked',
+          halSub: 'Stopped at Step 2 DPoP',
+          idpSub: 'BLOCKED (0.0 ms)',
+          idpBad: true,
+          scan: false,
+          spin: false,
+          shield: false,
+          isBad: true
+        }
+      ]
+    };
+
+    var curStory = 'normal';
+    var curBeat = 0;
+    var playing = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var timer = null;
+
+    var elPkt = document.getElementById('anim-packet');
+    var elPktBg = document.getElementById('pkt-bg');
+    var elPktT = document.getElementById('pkt-title');
+    var elPktS = document.getElementById('pkt-sub');
+    var elScan = document.getElementById('anim-scan');
+    var elShield = document.getElementById('anim-shield');
+    var elGears = document.getElementById('cloud-gears');
+    var elNarBar = document.getElementById('nar-bar');
+    var elNarStep = document.getElementById('nar-step');
+    var elNarPill = document.getElementById('nar-pill');
+    var elNarText = document.getElementById('nar-text');
+    var elPlay = document.getElementById('btn-story-play');
+    var beatPillsWrap = document.getElementById('beat-pills');
+
+    function renderBeat() {
+      var frames = STORIES[curStory];
+      if (curBeat >= frames.length) curBeat = 0;
+      if (curBeat < 0) curBeat = frames.length - 1;
+      var f = frames[curBeat];
+
+      elPkt.style.transform = 'translate(' + f.pos[0] + 'px, ' + f.pos[1] + 'px)';
+      elPktBg.setAttribute('fill', f.pktColor);
+      elPktBg.setAttribute('stroke', f.pktStroke);
+      elPktT.textContent = f.pktTitle;
+      elPktS.textContent = f.pktSub;
+
+      ['act-workstation', 'act-idp', 'act-cloud', 'act-hal', 'act-portal'].forEach(function (id) {
+        var node = document.getElementById(id);
+        if (!node) return;
+        var isAct = f.activeActors.indexOf(id) !== -1;
+        node.classList.remove('active', 'alert', 'dim');
+        if (isAct) node.classList.add(f.isBad ? 'alert' : 'active');
+        else node.classList.add('dim');
+      });
+
+      ['trk-1', 'trk-2', 'trk-3', 'trk-4', 'trk-5'].forEach(function (id) {
+        var trk = document.getElementById(id);
+        if (!trk) return;
+        trk.classList.remove('active-ok', 'active-bad');
+        trk.setAttribute('marker-end', 'url(#st-arr-m)');
+        f.tracks.forEach(function (spec) {
+          var parts = spec.split(':');
+          if (parts[0] === id) {
+            trk.classList.add(parts[1] === 'bad' ? 'active-bad' : 'active-ok');
+            trk.setAttribute('marker-end', parts[1] === 'bad' ? 'url(#st-arr-r)' : 'url(#st-arr-g)');
+          }
+        });
+      });
+
+      elScan.classList.toggle('on', Boolean(f.scan));
+      elGears.classList.toggle('spin', Boolean(f.spin));
+      elShield.classList.toggle('show', Boolean(f.shield));
+
+      document.getElementById('portal-status').textContent = f.portalTxt;
+      document.getElementById('portal-status').setAttribute('fill', f.portalInk);
+      document.getElementById('portal-pill').setAttribute('fill', f.portalBg);
+      document.getElementById('cloud-mode-lbl').textContent = f.cloudLbl;
+      document.getElementById('cloud-hex-lbl').textContent = f.cloudHex;
+      document.getElementById('cloud-sub-lbl').textContent = f.cloudSub;
+      document.getElementById('hal-stat-main').textContent = f.halMain;
+      document.getElementById('hal-stat-sub').textContent = f.halSub;
+      var idpSub = document.getElementById('idp-dpop-sub');
+      idpSub.textContent = f.idpSub;
+      idpSub.setAttribute('fill', f.idpBad ? '#c62828' : '#0d7a5f');
+
+      elNarBar.classList.toggle('is-bad', Boolean(f.isBad));
+      elNarStep.textContent = f.step;
+      elNarPill.textContent = f.pill;
+      elNarText.textContent = f.text;
+
+      var pills = beatPillsWrap.querySelectorAll('.beat-pill');
+      pills.forEach(function (p, idx) {
+        p.style.display = idx < frames.length ? '' : 'none';
+        p.classList.remove('active', 'done', 'blocked');
+        if (idx === curBeat) p.classList.add(f.isBad ? 'blocked' : 'active');
+        else if (idx < curBeat) p.classList.add('done');
+      });
+    }
+
+    function startLoop() {
+      if (timer) clearInterval(timer);
+      if (!playing) return;
+      timer = setInterval(function () {
+        curBeat = (curBeat + 1) % STORIES[curStory].length;
+        renderBeat();
+      }, 4200);
+    }
+
+    function setPlaying(next) {
+      playing = next;
+      elPlay.textContent = playing ? 'Pause' : 'Play';
+      if (playing) startLoop();
+      else if (timer) { clearInterval(timer); timer = null; }
+    }
+
+    elPlay.addEventListener('click', function () { setPlaying(!playing); });
+    document.getElementById('btn-story-prev').addEventListener('click', function () {
+      setPlaying(false);
+      curBeat -= 1;
+      renderBeat();
+    });
+    document.getElementById('btn-story-next').addEventListener('click', function () {
+      setPlaying(false);
+      curBeat += 1;
+      renderBeat();
+    });
+    document.getElementById('btn-story-replay').addEventListener('click', function () {
+      curBeat = 0;
+      renderBeat();
+      setPlaying(true);
+    });
+
+    beatPillsWrap.querySelectorAll('.beat-pill').forEach(function (p) {
+      p.addEventListener('click', function () {
+        setPlaying(false);
+        curBeat = parseInt(p.getAttribute('data-beat'), 10) || 0;
+        renderBeat();
+      });
+    });
+
+    document.querySelectorAll('.actor-card').forEach(function (card) {
+      function jump() {
+        var b = parseInt(card.getAttribute('data-beat'), 10) || 0;
+        if (b < STORIES[curStory].length) {
+          setPlaying(false);
+          curBeat = b;
+          renderBeat();
+        }
+      }
+      card.addEventListener('click', jump);
+      card.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); jump(); }
+      });
+    });
+
+    document.querySelectorAll('.story-tab').forEach(function (tab) {
+      tab.addEventListener('click', function () {
+        document.querySelectorAll('.story-tab').forEach(function (t) {
+          t.classList.remove('active');
+          t.setAttribute('aria-selected', 'false');
+        });
+        tab.classList.add('active');
+        tab.setAttribute('aria-selected', 'true');
+        curStory = tab.getAttribute('data-story') || 'normal';
+        curBeat = 0;
+        renderBeat();
+        setPlaying(true);
+      });
+    });
+
+    elPlay.textContent = playing ? 'Pause' : 'Play';
+    renderBeat();
+    startLoop();
+  })();
 </script>
 </body>
 </html>
