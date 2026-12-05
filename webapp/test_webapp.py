@@ -600,6 +600,12 @@ def test_phase_b_wire_split_workstation_agent_and_zero_key_cloud():
     assert res["workstation_verify"]["auth_granted"] is True
     assert res["oidc_token_issued"] is True
     assert res["id_token_jwks_verified"] is True
+    # OIDC Core §3.1.3.7 conformance: ID token aud matches registered client_id, while UPPRESSO pid_rp is preserved separately
+    assert res["id_token_aud_matches_client_id"] is True
+    assert res["id_token_claims"]["aud"] == "redcap-enclave"
+    assert res["id_token_claims"]["uppresso_pid_rp"].startswith("pid_")
+    # Wire-split branch must also issue a real signed RFC 9901 SD-JWT when risk clears
+    assert res["sd_jwt"].startswith("eyJ") and "~" in res["sd_jwt"]
     assert res["wire_bytes"]["upload_total_bytes"] > 2_000_000
     assert res["wire_bytes"]["download_total_bytes"] > 5_000_000
 

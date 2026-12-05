@@ -38,6 +38,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from pydantic import BaseModel, Field, ValidationError
 
 from sso_protocol import (
+    IDP_ISSUER,
     CkksHalSsoOrchestrator,
     _P256_A,
     _P256_B,
@@ -514,7 +515,9 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
             with orchestrator._lock:
                 if not orchestrator._record_and_check_dpop_jti(f"att:{att_pl.get('jti', '')}", now_att):
                     raise HTTPException(status_code=401, detail="Replayed workstation attestation jti rejected")
-            # Bind authorization code to the exact workstation ES256 key that signed the HAL attestation
+            # Bind authorization code to the exact workstation ES256 key that signed the HAL attestation.
+            # Note: verifying the self-contained JWK proves possession of that key (binding the auth code
+            # to the DPoP key); production device/clinician binding requires MDM/TPM/FIDO2 CA-chained attestation.
             required_dpop_jkt = jwk_thumbprint(att_jwk)
             hal_verified = bool(att_pl.get("hal_verified"))
             decrypt_invoked = bool(att_pl.get("decrypt_invoked"))
@@ -525,8 +528,35 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
                 or att_pl.get("uppresso_sub_blind")
                 or f"pair_{b64url_encode(hashlib.sha256((req.user_id + '|' + cfg['rp_id']).encode()).digest()[:18])}"
             )
-            aud_value = str(req.uppresso_pid_rp or att_pl.get("uppresso_pid_rp") or req.client_id)
-            sd_jwt = ""
+            # OIDC Core §3.1.3.7: ID token aud MUST match the registered client_id for conforming OIDC RPs;
+            # the blinded UPPRESSO RP identifier is carried separately in the `uppresso_pid_rp` claim.
+            aud_value = req.client_id
+            if risk_cleared:
+                sd_salt = b64url_encode(secrets.token_bytes(16))
+                disclosure_arr = [sd_salt, "clinical_risk_cleared", True]
+                disclosure_b64 = b64url_encode(json.dumps(disclosure_arr, separators=(",", ":")).encode("utf-8"))
+                sd_digest = b64url_encode(hashlib.sha256(disclosure_b64.encode("ascii")).digest())
+                sd_payload = {
+                    "iss": IDP_ISSUER,
+                    "sub": sub_value,
+                    "aud": str(req.uppresso_pid_rp or att_pl.get("uppresso_pid_rp") or req.client_id),
+                    "iat": now_att,
+                    "exp": now_att + 900,
+                    "jti": secrets.token_hex(12),
+                    "amr": ["piv_passkey_dpop", "ckks_he_context_risk", "hal_cf13_verified"],
+                    "hipaa_auth_rule": "45 CFR 164.312(d)",
+                    "raw_context_telemetry_exposed_to_cloud": False,
+                    "wire_split": True,
+                    "_sd_alg": "sha-256",
+                    "_sd": [sd_digest],
+                }
+                sd_jwt = sign_es256_jwt(
+                    {"alg": "ES256", "typ": "vc+sd-jwt", "kid": orchestrator.idp_kid},
+                    sd_payload,
+                    orchestrator.idp_priv,
+                ) + f"~{disclosure_b64}~"
+            else:
+                sd_jwt = ""
             raw_decision = "SSO_AUTHENTICATED" if risk_cleared else ("BLOCKED_AT_HAL_VERIFY" if not hal_verified else "REJECTED_HIGH_RISK")
             wire_split_used = True
         else:

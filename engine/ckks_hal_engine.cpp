@@ -297,6 +297,17 @@ Ciphertext<DCRTPoly> deserialize_ct(const std::vector<uint8_t>& raw, uint32_t ex
 
     auto ct = (num_polys == 2) ? g_state.template_ct_deg1->Clone()
                                : g_state.template_ct_deg2->Clone();
+    // Security invariant: HAL CF13 authenticates the RNS polynomial coefficients (c0, c1, c2),
+    // NOT OpenFHE decoding metadata. Pin noise_deg, level, slots, and scaling_factor strictly to
+    // the local trusted OpenFHE template so a malicious evaluator cannot spoof scale/slots to
+    // distort a verified ciphertext's decrypted risk score.
+    if (noise_deg != ct->GetNoiseScaleDeg() ||
+        level != ct->GetLevel() ||
+        slots != ct->GetSlots() ||
+        scale != ct->GetScalingFactor()) {
+        throw std::runtime_error(
+            "Ciphertext wire metadata mismatch (noise_deg/level/slots/scale pinned to local OpenFHE template)");
+    }
     auto elems = ct->GetElements();
     for (uint32_t p = 0; p < num_polys; ++p) {
         for (uint32_t j = 0; j < num_limbs; ++j) {
@@ -314,10 +325,6 @@ Ciphertext<DCRTPoly> deserialize_ct(const std::vector<uint8_t>& raw, uint32_t ex
         throw std::runtime_error("Unexpected trailing bytes in CKCT wire payload");
     }
     ct->SetElements(std::move(elems));
-    ct->SetNoiseScaleDeg(noise_deg);
-    ct->SetLevel(level);
-    ct->SetSlots(slots);
-    ct->SetScalingFactor(scale);
     return ct;
 }
 
@@ -820,9 +827,9 @@ char* ckks_hal_auth_eval(const char* user_id_c,
             << "\"decrypt_invoked\":" << (decrypt_invoked ? "true" : "false") << ","
             << "\"auth_granted\":" << (auth_granted ? "true" : "false") << ","
             << "\"threshold\":" << std::setprecision(6) << threshold << ","
-            << "\"expected_plaintext_score\":" << expected_val << ","
+            << "\"expected_plaintext_score\":" << std::setprecision(12) << expected_val << ","
             << "\"ckks_decrypted_score\":" << (decrypt_invoked ? decrypted_val : -1.0) << ","
-            << "\"ckks_abs_error\":" << (decrypt_invoked ? abs_error : -1.0) << ","
+            << "\"ckks_abs_error\":" << std::scientific << std::setprecision(4) << (decrypt_invoked ? abs_error : -1.0) << std::fixed << ","
             << "\"ct_out_degree\":" << (ct_out->GetElements().size() - 1) << ","
             << "\"ct_out_preview_hex\":\"" << ct_out_hex << "\","
             << "\"timings_ms\":{"
@@ -1232,7 +1239,7 @@ char* ckks_hal_client_verify_decrypt_wire(const char* user_id_c,
             << "\"decrypt_invoked\":" << (decrypt_invoked ? "true" : "false") << ","
             << "\"auth_granted\":" << (auth_granted ? "true" : "false") << ","
             << "\"threshold\":" << std::setprecision(6) << threshold << ","
-            << "\"ckks_decrypted_score\":" << (decrypt_invoked ? decrypted_val : -1.0) << ","
+            << "\"ckks_decrypted_score\":" << std::setprecision(12) << (decrypt_invoked ? decrypted_val : -1.0) << ","
             << "\"deserialize_ms\":" << std::setprecision(3) << std::chrono::duration<double, std::milli>(t1 - t0).count() << ","
             << "\"client_hal_verify_ms\":" << vrep.verify_ms << ","
             << "\"client_ckks_decrypt_ms\":" << decrypt_ms

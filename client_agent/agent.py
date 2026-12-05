@@ -314,6 +314,8 @@ class WorkstationAgent:
             "wire_split": True,
             "cloud_holds_secret_keys": cloud_eval.get("cloud_holds_secret_keys", False),
             "idp_observed_plaintext_rp": up_data.get("idp_observed_plaintext_rp", False),
+            "idp_uppresso_blind_eval_saw_rp": False,
+            "oidc_authorize_saw_client_id": True,
             "uppresso": {
                 "pid_rp": up_data["uppresso_pid_rp"],
                 "sub_blind": up_data["sub_blind"],
@@ -324,7 +326,9 @@ class WorkstationAgent:
             "oidc_authorize": auth_data,
             "oidc_token_issued": token_data is not None,
             "id_token_jwks_verified": id_token_verified,
+            "id_token_aud_matches_client_id": id_token_claims.get("aud") == client_id if token_data else False,
             "id_token_claims": id_token_claims,
+            "sd_jwt": str((token_data or {}).get("sd_jwt") or ""),
             "userinfo": userinfo_data,
             "wire_bytes": {
                 "ct_now_bytes": prep["ct_now_bytes"],

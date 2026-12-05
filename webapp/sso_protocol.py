@@ -920,7 +920,7 @@ class CkksHalSsoOrchestrator:
                 outcome = "SSO_AUTHENTICATED"
                 stage_stopped = "rp_session_established"
                 outcome_reason = (
-                    f"HAL CF13 verified ({crypto_res['hal_soundness_bits']:.0f}-bit PQ soundness), "
+                    f"HAL CF13 verified ({crypto_res['hal_soundness_bits']:.0f}-bit algebraic soundness), "
                     f"OpenFHE CKKS decrypted risk score={crypto_res['ckks_decrypted_score']:.4f} within policy; "
                     f"minimal-disclosure SD-JWT issued to {rp_id}."
                 )

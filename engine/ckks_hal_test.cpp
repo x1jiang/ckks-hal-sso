@@ -239,6 +239,57 @@ int main() {
     std::cout << "Trailing bytes -> " << bad_trail << "\n";
     expect_contains(bad_trail, "\"ok\":false", "wire_trailing_bytes");
 
-    std::cout << "\nALL 14 C++ OPENFHE-CKKS + HARDENED HAL + WIRE-SPLIT SECURITY TESTS PASSED!\n";
+    std::cout << "\n=== 15. Wire-Split Metadata Tampering (Spoofed Scale/Slots Blocked Before Decrypt) ===\n";
+    // Tamper with the CKCT header bytes (offset 28..35 = double scale) on a valid evaluated ciphertext
+    // while leaving all RNS polynomial coefficients and the HAL tag completely intact.
+    // Base64 decode/mutate/re-encode helper inline for offset 28 (scale f64).
+    auto b64_dec_test = [](const std::string& in) {
+        std::vector<uint8_t> out;
+        int val = 0, valb = -8;
+        for (unsigned char c : in) {
+            if (c == '=' || c == '\r' || c == '\n') continue;
+            int d = -1;
+            if (c >= 'A' && c <= 'Z') d = c - 'A';
+            else if (c >= 'a' && c <= 'z') d = c - 'a' + 26;
+            else if (c >= '0' && c <= '9') d = c - '0' + 52;
+            else if (c == '+') d = 62;
+            else if (c == '/') d = 63;
+            val = (val << 6) + d;
+            valb += 6;
+            if (valb >= 0) {
+                out.push_back(static_cast<uint8_t>((val >> valb) & 0xFF));
+                valb -= 8;
+            }
+        }
+        return out;
+    };
+    auto b64_enc_test = [](const std::vector<uint8_t>& in) {
+        static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        std::string out;
+        int val = 0, valb = -6;
+        for (uint8_t c : in) {
+            val = (val << 8) + c;
+            valb += 8;
+            while (valb >= 0) {
+                out.push_back(tbl[(val >> valb) & 0x3F]);
+                valb -= 6;
+            }
+        }
+        if (valb > -6) out.push_back(tbl[((val << 8) >> (valb + 8)) & 0x3F]);
+        while (out.size() % 4) out.push_back('=');
+        return out;
+    };
+    auto raw_out = b64_dec_test(ct_out_b64);
+    // Flip a byte in the IEEE-754 scale field (bytes 28..35 of CKCT header)
+    raw_out[34] ^= 0x01;
+    std::string spoofed_scale_ct = b64_enc_test(raw_out);
+    auto bad_meta = take(ckks_hal_client_verify_decrypt_wire(
+        "bob_wire", "D_WIRE_SESSION_001", "squared_diff",
+        0.15, spoofed_scale_ct.c_str(), tag_out_b64.c_str()));
+    std::cout << "Spoofed scale metadata -> " << bad_meta << "\n";
+    expect_contains(bad_meta, "\"ok\":false", "wire_spoofed_scale_rejected");
+    expect_contains(bad_meta, "wire metadata mismatch", "wire_spoofed_scale_reason");
+
+    std::cout << "\nALL 15 C++ OPENFHE-CKKS + HARDENED HAL + WIRE-SPLIT SECURITY TESTS PASSED!\n";
     return 0;
 }
