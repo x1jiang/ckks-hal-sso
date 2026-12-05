@@ -41,8 +41,14 @@ struct EngineState {
     CryptoContext<DCRTPoly> cc;
     uint32_t ring_dim = 0;
     std::vector<uint64_t> moduli;
+    // Keyless structural templates (from discarded ephemeral init keypair) used to reconstruct
+    // degree-1 and degree-2 OpenFHE DCRTPoly ciphertexts from compact RNS-NTT wire payloads.
+    Ciphertext<DCRTPoly> template_ct_deg1;
+    Ciphertext<DCRTPoly> template_ct_deg2;
     std::map<std::string, UserClientVault> client_vaults;
     std::map<std::string, UntrustedServerStore> server_store;
+    // Strictly key-free cloud store used by the wire-separated /api/cloud/* endpoints.
+    std::map<std::string, UntrustedServerStore> cloud_only_store;
 };
 
 EngineState g_state;
@@ -118,6 +124,297 @@ std::string preview_ct_hex(const Ciphertext<DCRTPoly>& ct) {
     return oss.str();
 }
 
+// ---- Compact little-endian binary & Base64 wire codecs for real Client-Cloud split ----
+
+void append_bytes(std::vector<uint8_t>& buf, const void* ptr, size_t n) {
+    const auto* p = static_cast<const uint8_t*>(ptr);
+    buf.insert(buf.end(), p, p + n);
+}
+
+void append_u32(std::vector<uint8_t>& buf, uint32_t v) { append_bytes(buf, &v, sizeof(v)); }
+void append_u64(std::vector<uint8_t>& buf, uint64_t v) { append_bytes(buf, &v, sizeof(v)); }
+void append_f64(std::vector<uint8_t>& buf, double v) { append_bytes(buf, &v, sizeof(v)); }
+
+void append_str(std::vector<uint8_t>& buf, const std::string& s) {
+    if (s.size() > 65536) throw std::runtime_error("Wire string exceeds limit");
+    append_u32(buf, static_cast<uint32_t>(s.size()));
+    if (!s.empty()) append_bytes(buf, s.data(), s.size());
+}
+
+struct WireReader {
+    const uint8_t* data;
+    size_t size;
+    size_t pos = 0;
+
+    void read_raw(void* dst, size_t n) {
+        if (n > size - pos) throw std::runtime_error("Truncated wire payload");
+        std::memcpy(dst, data + pos, n);
+        pos += n;
+    }
+    uint32_t u32() { uint32_t v = 0; read_raw(&v, sizeof(v)); return v; }
+    uint64_t u64() { uint64_t v = 0; read_raw(&v, sizeof(v)); return v; }
+    double f64() { double v = 0.0; read_raw(&v, sizeof(v)); return v; }
+    std::string str() {
+        uint32_t n = u32();
+        if (n > 65536 || n > size - pos) throw std::runtime_error("Invalid wire string length");
+        std::string s(reinterpret_cast<const char*>(data + pos), n);
+        pos += n;
+        return s;
+    }
+};
+
+std::string base64_encode(const std::vector<uint8_t>& in) {
+    static constexpr char kTbl[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(((in.size() + 2) / 3) * 4);
+    size_t i = 0;
+    while (i + 3 <= in.size()) {
+        uint32_t v = (static_cast<uint32_t>(in[i]) << 16) |
+                     (static_cast<uint32_t>(in[i + 1]) << 8) |
+                     static_cast<uint32_t>(in[i + 2]);
+        out.push_back(kTbl[(v >> 18) & 63]);
+        out.push_back(kTbl[(v >> 12) & 63]);
+        out.push_back(kTbl[(v >> 6) & 63]);
+        out.push_back(kTbl[v & 63]);
+        i += 3;
+    }
+    if (i < in.size()) {
+        uint32_t v = static_cast<uint32_t>(in[i]) << 16;
+        if (i + 1 < in.size()) v |= static_cast<uint32_t>(in[i + 1]) << 8;
+        out.push_back(kTbl[(v >> 18) & 63]);
+        out.push_back(kTbl[(v >> 12) & 63]);
+        out.push_back((i + 1 < in.size()) ? kTbl[(v >> 6) & 63] : '=');
+        out.push_back('=');
+    }
+    return out;
+}
+
+std::vector<uint8_t> base64_decode(const char* b64_c) {
+    if (!b64_c) throw std::runtime_error("Null base64 input");
+    static int8_t kDec[256];
+    static bool init = false;
+    if (!init) {
+        std::memset(kDec, -1, sizeof(kDec));
+        for (int c = 'A'; c <= 'Z'; ++c) kDec[c] = static_cast<int8_t>(c - 'A');
+        for (int c = 'a'; c <= 'z'; ++c) kDec[c] = static_cast<int8_t>(c - 'a' + 26);
+        for (int c = '0'; c <= '9'; ++c) kDec[c] = static_cast<int8_t>(c - '0' + 52);
+        kDec[static_cast<unsigned char>('+')] = 62;
+        kDec[static_cast<unsigned char>('/')] = 63;
+        init = true;
+    }
+    size_t len = std::strlen(b64_c);
+    std::vector<uint8_t> out;
+    out.reserve((len * 3) / 4);
+    uint32_t buf = 0;
+    int bits = 0;
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char c = static_cast<unsigned char>(b64_c[i]);
+        if (c == '=' || c == '\n' || c == '\r' || c == ' ' || c == '\t') continue;
+        int8_t v = kDec[c];
+        if (v < 0) throw std::runtime_error("Invalid base64 character in wire payload");
+        buf = (buf << 6) | static_cast<uint32_t>(v);
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out.push_back(static_cast<uint8_t>((buf >> bits) & 0xFF));
+        }
+    }
+    return out;
+}
+
+std::vector<uint8_t> serialize_ct(const Ciphertext<DCRTPoly>& ct) {
+    const auto& elems = ct->GetElements();
+    if (elems.size() != 2 && elems.size() != 3) {
+        throw std::runtime_error("Wire serializer expects degree-1 (2 polys) or degree-2 (3 polys) ciphertext");
+    }
+    const auto& towers0 = elems[0].GetAllElements();
+    uint32_t num_polys = static_cast<uint32_t>(elems.size());
+    uint32_t num_limbs = static_cast<uint32_t>(towers0.size());
+    uint32_t ring_dim = static_cast<uint32_t>(elems[0].GetRingDimension());
+
+    std::vector<uint8_t> buf;
+    buf.reserve(64 + static_cast<size_t>(num_polys) * num_limbs * ring_dim * sizeof(uint64_t));
+    append_bytes(buf, "CKCT", 4);
+    append_u32(buf, num_polys);
+    append_u32(buf, num_limbs);
+    append_u32(buf, ring_dim);
+    append_u32(buf, static_cast<uint32_t>(ct->GetNoiseScaleDeg()));
+    append_u32(buf, static_cast<uint32_t>(ct->GetLevel()));
+    append_u32(buf, static_cast<uint32_t>(ct->GetSlots()));
+    append_f64(buf, ct->GetScalingFactor());
+    for (uint32_t j = 0; j < num_limbs; ++j) {
+        append_u64(buf, towers0[j].GetModulus().ConvertToInt<uint64_t>());
+    }
+    for (uint32_t p = 0; p < num_polys; ++p) {
+        if (elems[p].GetFormat() != Format::EVALUATION) {
+            throw std::runtime_error("Ciphertext must be in EVALUATION (NTT) format");
+        }
+        const auto& towers = elems[p].GetAllElements();
+        for (uint32_t j = 0; j < num_limbs; ++j) {
+            const auto& poly = towers[j];
+            for (uint32_t m = 0; m < ring_dim; ++m) {
+                append_u64(buf, poly[m].ConvertToInt<uint64_t>());
+            }
+        }
+    }
+    return buf;
+}
+
+Ciphertext<DCRTPoly> deserialize_ct(const std::vector<uint8_t>& raw) {
+    WireReader r{raw.data(), raw.size(), 0};
+    char magic[4];
+    r.read_raw(magic, 4);
+    if (std::memcmp(magic, "CKCT", 4) != 0) throw std::runtime_error("Invalid CKCT wire magic");
+    uint32_t num_polys = r.u32();
+    uint32_t num_limbs = r.u32();
+    uint32_t ring_dim = r.u32();
+    uint32_t noise_deg = r.u32();
+    uint32_t level = r.u32();
+    uint32_t slots = r.u32();
+    double scale = r.f64();
+
+    if (num_polys != 2 && num_polys != 3) throw std::runtime_error("Unsupported ciphertext polynomial count");
+    if (ring_dim != g_state.ring_dim || num_limbs != g_state.moduli.size()) {
+        throw std::runtime_error("Ciphertext parameters do not match active OpenFHE context");
+    }
+    for (uint32_t j = 0; j < num_limbs; ++j) {
+        if (r.u64() != g_state.moduli[j]) {
+            throw std::runtime_error("Ciphertext RNS modulus mismatch");
+        }
+    }
+
+    auto ct = (num_polys == 2) ? g_state.template_ct_deg1->Clone()
+                               : g_state.template_ct_deg2->Clone();
+    auto elems = ct->GetElements();
+    for (uint32_t p = 0; p < num_polys; ++p) {
+        for (uint32_t j = 0; j < num_limbs; ++j) {
+            auto tower = elems[p].GetElementAtIndex(j);
+            uint64_t q = g_state.moduli[j];
+            for (uint32_t m = 0; m < ring_dim; ++m) {
+                uint64_t coeff = r.u64();
+                if (coeff >= q) throw std::runtime_error("Ciphertext coefficient out of RNS limb range");
+                tower[m] = NativeInteger(coeff);
+            }
+            elems[p].SetElementAtIndex(j, std::move(tower));
+        }
+    }
+    ct->SetElements(std::move(elems));
+    ct->SetNoiseScaleDeg(noise_deg);
+    ct->SetLevel(level);
+    ct->SetSlots(slots);
+    ct->SetScalingFactor(scale);
+    return ct;
+}
+
+std::vector<uint8_t> serialize_fresh_tag(const HalFreshTag& tag) {
+    uint32_t num_limbs = static_cast<uint32_t>(tag.moduli.size());
+    uint32_t ring_dim = static_cast<uint32_t>(tag.ring_dim);
+    std::vector<uint8_t> buf;
+    buf.reserve(128 + static_cast<size_t>(num_limbs) * kParallelReps * 2 * ring_dim * sizeof(uint64_t));
+    append_bytes(buf, "HFT1", 4);
+    append_str(buf, tag.dataset_id);
+    append_str(buf, tag.label);
+    append_u32(buf, ring_dim);
+    append_u32(buf, num_limbs);
+    append_u32(buf, static_cast<uint32_t>(kParallelReps));
+    for (uint64_t q : tag.moduli) append_u64(buf, q);
+    for (uint32_t j = 0; j < num_limbs; ++j) {
+        for (size_t rep = 0; rep < kParallelReps; ++rep) {
+            append_bytes(buf, tag.y1_0[j][rep].data(), ring_dim * sizeof(uint64_t));
+            append_bytes(buf, tag.y1_1[j][rep].data(), ring_dim * sizeof(uint64_t));
+        }
+    }
+    return buf;
+}
+
+HalFreshTag deserialize_fresh_tag(const std::vector<uint8_t>& raw) {
+    WireReader r{raw.data(), raw.size(), 0};
+    char magic[4];
+    r.read_raw(magic, 4);
+    if (std::memcmp(magic, "HFT1", 4) != 0) throw std::runtime_error("Invalid HFT1 wire magic");
+    HalFreshTag tag;
+    tag.dataset_id = r.str();
+    tag.label = r.str();
+    tag.ring_dim = r.u32();
+    uint32_t num_limbs = r.u32();
+    uint32_t reps = r.u32();
+    if (tag.ring_dim != g_state.ring_dim || num_limbs != g_state.moduli.size() || reps != kParallelReps) {
+        throw std::runtime_error("Fresh HAL tag parameters do not match active context");
+    }
+    tag.moduli.resize(num_limbs);
+    for (uint32_t j = 0; j < num_limbs; ++j) {
+        tag.moduli[j] = r.u64();
+        if (tag.moduli[j] != g_state.moduli[j]) throw std::runtime_error("Fresh HAL tag modulus mismatch");
+    }
+    tag.y1_0.resize(num_limbs);
+    tag.y1_1.resize(num_limbs);
+    for (uint32_t j = 0; j < num_limbs; ++j) {
+        for (size_t rep = 0; rep < kParallelReps; ++rep) {
+            tag.y1_0[j][rep].resize(tag.ring_dim);
+            tag.y1_1[j][rep].resize(tag.ring_dim);
+            r.read_raw(tag.y1_0[j][rep].data(), tag.ring_dim * sizeof(uint64_t));
+            r.read_raw(tag.y1_1[j][rep].data(), tag.ring_dim * sizeof(uint64_t));
+        }
+    }
+    return tag;
+}
+
+std::vector<uint8_t> serialize_eval_tag(const HalEvalTag& tag) {
+    uint32_t num_limbs = static_cast<uint32_t>(tag.moduli.size());
+    uint32_t ring_dim = static_cast<uint32_t>(tag.ring_dim);
+    std::vector<uint8_t> buf;
+    buf.reserve(128 + static_cast<size_t>(num_limbs) * kParallelReps * 6 * ring_dim * sizeof(uint64_t));
+    append_bytes(buf, "HET2", 4);
+    append_str(buf, tag.dataset_id);
+    append_u32(buf, ring_dim);
+    append_u32(buf, num_limbs);
+    append_u32(buf, static_cast<uint32_t>(kParallelReps));
+    for (uint64_t q : tag.moduli) append_u64(buf, q);
+    for (uint32_t j = 0; j < num_limbs; ++j) {
+        for (size_t rep = 0; rep < kParallelReps; ++rep) {
+            for (int c = 0; c < 3; ++c) {
+                append_bytes(buf, tag.z1[j][rep][c].data(), ring_dim * sizeof(uint64_t));
+                append_bytes(buf, tag.z2[j][rep][c].data(), ring_dim * sizeof(uint64_t));
+            }
+        }
+    }
+    return buf;
+}
+
+HalEvalTag deserialize_eval_tag(const std::vector<uint8_t>& raw) {
+    WireReader r{raw.data(), raw.size(), 0};
+    char magic[4];
+    r.read_raw(magic, 4);
+    if (std::memcmp(magic, "HET2", 4) != 0) throw std::runtime_error("Invalid HET2 wire magic");
+    HalEvalTag tag;
+    tag.dataset_id = r.str();
+    tag.ring_dim = r.u32();
+    uint32_t num_limbs = r.u32();
+    uint32_t reps = r.u32();
+    if (tag.ring_dim != g_state.ring_dim || num_limbs != g_state.moduli.size() || reps != kParallelReps) {
+        throw std::runtime_error("Evaluated HAL tag parameters do not match active context");
+    }
+    tag.moduli.resize(num_limbs);
+    for (uint32_t j = 0; j < num_limbs; ++j) {
+        tag.moduli[j] = r.u64();
+        if (tag.moduli[j] != g_state.moduli[j]) throw std::runtime_error("Evaluated HAL tag modulus mismatch");
+    }
+    tag.z1.resize(num_limbs);
+    tag.z2.resize(num_limbs);
+    for (uint32_t j = 0; j < num_limbs; ++j) {
+        for (size_t rep = 0; rep < kParallelReps; ++rep) {
+            for (int c = 0; c < 3; ++c) {
+                tag.z1[j][rep][c].resize(tag.ring_dim);
+                tag.z2[j][rep][c].resize(tag.ring_dim);
+                r.read_raw(tag.z1[j][rep][c].data(), tag.ring_dim * sizeof(uint64_t));
+                r.read_raw(tag.z2[j][rep][c].data(), tag.ring_dim * sizeof(uint64_t));
+            }
+        }
+    }
+    return tag;
+}
+
 }  // namespace
 
 extern "C" {
@@ -153,8 +450,11 @@ char* ckks_hal_init(int quantum_security) {
         g_state.cc = cc;
         g_state.ring_dim = cc->GetRingDimension();
         g_state.moduli = extract_moduli(tmp_ct);
+        g_state.template_ct_deg1 = tmp_ct->Clone();
+        g_state.template_ct_deg2 = cc->EvalMultNoRelin(tmp_ct, tmp_ct);
         g_state.client_vaults.clear();
         g_state.server_store.clear();
+        g_state.cloud_only_store.clear();
         g_state.initialized = true;
 
         auto t1 = std::chrono::steady_clock::now();
@@ -501,6 +801,409 @@ char* ckks_hal_auth_eval(const char* user_id_c,
             << "\"client_ckks_decrypt\":" << decrypt_ms << ","
             << "\"total\":" << (encrypt_ms + hal_auth_ms + server_eval_ms + vrep.verify_ms + decrypt_ms)
             << "}"
+            << "}";
+        return dup_string(oss.str());
+    } catch (const std::exception& e) {
+        return dup_string(std::string("{\"ok\":false,\"error\":\"") + json_escape(e.what()) + "\"}");
+    }
+}
+
+// ============================================================================
+// Phase B: Physically Separated Client-Cloud Wire-Split C-ABI
+// Workstation process calls ONLY ckks_hal_client_* (holds sk_CKKS + sk_HAL).
+// Stateless cloud evaluator calls ONLY ckks_hal_cloud_* (ZERO secret keys).
+// ============================================================================
+
+char* ckks_hal_client_enroll_wire(const char* user_id_c,
+                                  const char* dataset_id_enroll_c,
+                                  const double* vec,
+                                  int len) {
+    std::lock_guard<std::mutex> lock(g_state.mu);
+    if (!g_state.initialized) return dup_string("{\"ok\":false,\"error\":\"Engine not initialized\"}");
+    if (!user_id_c || !dataset_id_enroll_c || !vec) {
+        return dup_string("{\"ok\":false,\"error\":\"Null argument to ckks_hal_client_enroll_wire\"}");
+    }
+    try {
+        std::string user_id(user_id_c);
+        std::string d_enroll(dataset_id_enroll_c);
+        if (user_id.empty() || d_enroll.empty()) throw std::runtime_error("user_id and dataset_id must be non-empty");
+        if (len <= 0 || static_cast<uint32_t>(len) > kDefaultBatchSize) {
+            throw std::runtime_error("Embedding length must be in 1..64");
+        }
+        std::vector<double> padded(kDefaultBatchSize, 0.0);
+        for (int i = 0; i < len; ++i) {
+            if (!std::isfinite(vec[i])) throw std::runtime_error("Embedding contains non-finite value");
+            padded[i] = vec[i];
+        }
+
+        auto t0 = std::chrono::steady_clock::now();
+        auto kp = g_state.cc->KeyGen();
+        auto t1 = std::chrono::steady_clock::now();
+        auto pt = g_state.cc->MakeCKKSPackedPlaintext(padded);
+        auto ct_enrolled = g_state.cc->Encrypt(kp.publicKey, pt);
+        auto t2 = std::chrono::steady_clock::now();
+        HalSecretKey hal_sk = keygen_from_ciphertext(ct_enrolled);
+        HalFreshTag tag_enrolled = authenticate(hal_sk, d_enroll, "enrolled_template", ct_enrolled);
+        auto t3 = std::chrono::steady_clock::now();
+
+        auto ct_bytes = serialize_ct(ct_enrolled);
+        auto tag_bytes = serialize_fresh_tag(tag_enrolled);
+        std::string ct_b64 = base64_encode(ct_bytes);
+        std::string tag_b64 = base64_encode(tag_bytes);
+        auto t4 = std::chrono::steady_clock::now();
+
+        UserClientVault vault;
+        vault.ckks_keys = kp;
+        vault.hal_sk = std::move(hal_sk);
+        vault.enrolled_dataset_id = d_enroll;
+        vault.enrolled_plaintext_ref.assign(vec, vec + len);
+
+        double soundness = vault.hal_sk.soundness_bits(2);
+        std::string ct_hex = preview_ct_hex(ct_enrolled);
+        g_state.client_vaults[user_id] = std::move(vault);
+
+        std::ostringstream oss;
+        oss << std::fixed << std::setprecision(3)
+            << "{"
+            << "\"ok\":true,"
+            << "\"user_id\":\"" << json_escape(user_id) << "\","
+            << "\"enrolled_dataset_id\":\"" << json_escape(d_enroll) << "\","
+            << "\"embedding_dim\":" << len << ","
+            << "\"ct_base_bytes\":" << ct_bytes.size() << ","
+            << "\"tag_base_bytes\":" << tag_bytes.size() << ","
+            << "\"ct_base_b64\":\"" << ct_b64 << "\","
+            << "\"tag_base_b64\":\"" << tag_b64 << "\","
+            << "\"ct_enrolled_preview_hex\":\"" << ct_hex << "\","
+            << "\"hal_soundness_bits\":" << soundness << ","
+            << "\"keygen_ms\":" << std::chrono::duration<double, std::milli>(t1 - t0).count() << ","
+            << "\"encrypt_ms\":" << std::chrono::duration<double, std::milli>(t2 - t1).count() << ","
+            << "\"hal_auth_ms\":" << std::chrono::duration<double, std::milli>(t3 - t2).count() << ","
+            << "\"serialize_ms\":" << std::chrono::duration<double, std::milli>(t4 - t3).count()
+            << "}";
+        return dup_string(oss.str());
+    } catch (const std::exception& e) {
+        return dup_string(std::string("{\"ok\":false,\"error\":\"") + json_escape(e.what()) + "\"}");
+    }
+}
+
+char* ckks_hal_cloud_store_enrolled(const char* user_id_c,
+                                    const char* ct_base_b64_c,
+                                    const char* tag_base_b64_c) {
+    std::lock_guard<std::mutex> lock(g_state.mu);
+    if (!g_state.initialized) return dup_string("{\"ok\":false,\"error\":\"Engine not initialized\"}");
+    if (!user_id_c || !ct_base_b64_c || !tag_base_b64_c) {
+        return dup_string("{\"ok\":false,\"error\":\"Null argument to ckks_hal_cloud_store_enrolled\"}");
+    }
+    try {
+        std::string user_id(user_id_c);
+        if (user_id.empty()) throw std::runtime_error("user_id must be non-empty");
+        auto t0 = std::chrono::steady_clock::now();
+        auto ct_raw = base64_decode(ct_base_b64_c);
+        auto tag_raw = base64_decode(tag_base_b64_c);
+        auto ct_enrolled = deserialize_ct(ct_raw);
+        auto tag_enrolled = deserialize_fresh_tag(tag_raw);
+        auto t1 = std::chrono::steady_clock::now();
+
+        UntrustedServerStore store;
+        store.ct_enrolled = ct_enrolled;
+        store.tag_enrolled = std::move(tag_enrolled);
+        store.has_cached_eval = false;
+        std::string hex = preview_ct_hex(ct_enrolled);
+        g_state.cloud_only_store[user_id] = std::move(store);
+
+        std::ostringstream oss;
+        oss << std::fixed << std::setprecision(3)
+            << "{"
+            << "\"ok\":true,"
+            << "\"user_id\":\"" << json_escape(user_id) << "\","
+            << "\"cloud_holds_secret_keys\":false,"
+            << "\"ct_base_bytes\":" << ct_raw.size() << ","
+            << "\"tag_base_bytes\":" << tag_raw.size() << ","
+            << "\"deserialize_ms\":" << std::chrono::duration<double, std::milli>(t1 - t0).count() << ","
+            << "\"ct_enrolled_preview_hex\":\"" << hex << "\""
+            << "}";
+        return dup_string(oss.str());
+    } catch (const std::exception& e) {
+        return dup_string(std::string("{\"ok\":false,\"error\":\"") + json_escape(e.what()) + "\"}");
+    }
+}
+
+char* ckks_hal_client_prepare_probe_wire(const char* user_id_c,
+                                         const char* dataset_id_session_c,
+                                         const double* probe_vec,
+                                         int len) {
+    std::lock_guard<std::mutex> lock(g_state.mu);
+    if (!g_state.initialized) return dup_string("{\"ok\":false,\"error\":\"Engine not initialized\"}");
+    if (!user_id_c || !dataset_id_session_c || !probe_vec) {
+        return dup_string("{\"ok\":false,\"error\":\"Null argument to ckks_hal_client_prepare_probe_wire\"}");
+    }
+    try {
+        std::string user_id(user_id_c);
+        std::string d_session(dataset_id_session_c);
+        auto vit = g_state.client_vaults.find(user_id);
+        if (vit == g_state.client_vaults.end()) throw std::runtime_error("User not enrolled in local workstation vault");
+        const auto& vault = vit->second;
+        if (len <= 0 || static_cast<size_t>(len) != vault.enrolled_plaintext_ref.size()) {
+            throw std::runtime_error("Probe dimension mismatch");
+        }
+        std::vector<double> padded(kDefaultBatchSize, 0.0);
+        for (int i = 0; i < len; ++i) {
+            if (!std::isfinite(probe_vec[i])) throw std::runtime_error("Non-finite probe value");
+            padded[i] = probe_vec[i];
+        }
+
+        auto t0 = std::chrono::steady_clock::now();
+        auto pt_probe = g_state.cc->MakeCKKSPackedPlaintext(padded);
+        auto ct_probe = g_state.cc->Encrypt(vault.ckks_keys.publicKey, pt_probe);
+        auto t1 = std::chrono::steady_clock::now();
+        HalFreshTag tag_probe = authenticate(vault.hal_sk, d_session, "probe", ct_probe);
+        auto t2 = std::chrono::steady_clock::now();
+
+        auto ct_bytes = serialize_ct(ct_probe);
+        auto tag_bytes = serialize_fresh_tag(tag_probe);
+        std::string ct_b64 = base64_encode(ct_bytes);
+        std::string tag_b64 = base64_encode(tag_bytes);
+        auto t3 = std::chrono::steady_clock::now();
+
+        std::ostringstream oss;
+        oss << std::fixed << std::setprecision(3)
+            << "{"
+            << "\"ok\":true,"
+            << "\"user_id\":\"" << json_escape(user_id) << "\","
+            << "\"dataset_id_session\":\"" << json_escape(d_session) << "\","
+            << "\"ct_now_bytes\":" << ct_bytes.size() << ","
+            << "\"tag_now_bytes\":" << tag_bytes.size() << ","
+            << "\"ct_now_b64\":\"" << ct_b64 << "\","
+            << "\"tag_now_b64\":\"" << tag_b64 << "\","
+            << "\"ct_now_preview_hex\":\"" << preview_ct_hex(ct_probe) << "\","
+            << "\"encrypt_ms\":" << std::chrono::duration<double, std::milli>(t1 - t0).count() << ","
+            << "\"hal_auth_ms\":" << std::chrono::duration<double, std::milli>(t2 - t1).count() << ","
+            << "\"serialize_ms\":" << std::chrono::duration<double, std::milli>(t3 - t2).count()
+            << "}";
+        return dup_string(oss.str());
+    } catch (const std::exception& e) {
+        return dup_string(std::string("{\"ok\":false,\"error\":\"") + json_escape(e.what()) + "\"}");
+    }
+}
+
+char* ckks_hal_cloud_eval_wire(const char* user_id_c,
+                               const char* circuit_mode_c,
+                               const char* tamper_mode_c,
+                               const char* ct_now_b64_c,
+                               const char* tag_now_b64_c) {
+    std::lock_guard<std::mutex> lock(g_state.mu);
+    if (!g_state.initialized) return dup_string("{\"ok\":false,\"error\":\"Engine not initialized\"}");
+    if (!user_id_c || !circuit_mode_c || !tamper_mode_c || !ct_now_b64_c || !tag_now_b64_c) {
+        return dup_string("{\"ok\":false,\"error\":\"Null argument to ckks_hal_cloud_eval_wire\"}");
+    }
+    try {
+        std::string user_id(user_id_c);
+        std::string circuit_str(circuit_mode_c);
+        std::string tamper(tamper_mode_c);
+        auto sit = g_state.cloud_only_store.find(user_id);
+        if (sit == g_state.cloud_only_store.end()) {
+            throw std::runtime_error("User has no enrolled ciphertext in cloud store");
+        }
+        auto& server = sit->second;
+
+        auto t0 = std::chrono::steady_clock::now();
+        auto ct_now_raw = base64_decode(ct_now_b64_c);
+        auto tag_now_raw = base64_decode(tag_now_b64_c);
+        auto ct_probe = deserialize_ct(ct_now_raw);
+        auto tag_probe = deserialize_fresh_tag(tag_now_raw);
+        auto t1 = std::chrono::steady_clock::now();
+
+        CircuitKind circuit = (circuit_str == "dot_product") ? CircuitKind::DotProduct
+                                                             : CircuitKind::SquaredDiff;
+        Ciphertext<DCRTPoly> ct_out;
+        HalEvalTag tag_out;
+        if (circuit == CircuitKind::SquaredDiff) {
+            auto ct_diff = g_state.cc->EvalSub(ct_probe, server.ct_enrolled);
+            auto tag_diff = eval_sub(tag_probe, server.tag_enrolled);
+            ct_out = g_state.cc->EvalMultNoRelin(ct_diff, ct_diff);
+            tag_out = eval_mul(ct_diff, tag_diff, ct_diff, tag_diff);
+        } else {
+            ct_out = g_state.cc->EvalMultNoRelin(ct_probe, server.ct_enrolled);
+            tag_out = eval_mul(ct_probe, tag_probe, server.ct_enrolled, server.tag_enrolled);
+        }
+        auto t2 = std::chrono::steady_clock::now();
+
+        if (tamper == "none") {
+            server.cached_ct_out = ct_out->Clone();
+            server.cached_tag_out = tag_out;
+            server.has_cached_eval = true;
+        }
+
+        std::string attack_desc = "None (honest stateless cloud evaluator)";
+        if (tamper == "bitflip_ciphertext" || tamper == "bitflip_c0") {
+            auto elems = ct_out->GetElements();
+            auto tower0 = elems[0].GetElementAtIndex(0);
+            uint64_t orig = tower0[0].ConvertToInt<uint64_t>();
+            uint64_t q0 = tower0.GetModulus().ConvertToInt<uint64_t>();
+            tower0[0] = NativeInteger((orig ^ 1ULL) % q0);
+            elems[0].SetElementAtIndex(0, std::move(tower0));
+            ct_out->SetElements(std::move(elems));
+            attack_desc = "Malicious cloud flipped 1 bit in RNS limb 0, slot 0 of ct_out[0] (c0)";
+        } else if (tamper == "bitflip_c1") {
+            auto elems = ct_out->GetElements();
+            auto tower0 = elems[1].GetElementAtIndex(0);
+            uint64_t orig = tower0[0].ConvertToInt<uint64_t>();
+            uint64_t q0 = tower0.GetModulus().ConvertToInt<uint64_t>();
+            tower0[0] = NativeInteger((orig ^ 1ULL) % q0);
+            elems[1].SetElementAtIndex(0, std::move(tower0));
+            ct_out->SetElements(std::move(elems));
+            attack_desc = "Malicious cloud flipped 1 bit in RNS limb 0, slot 0 of ct_out[1] (c1)";
+        } else if (tamper == "bitflip_c2") {
+            auto elems = ct_out->GetElements();
+            auto tower0 = elems[2].GetElementAtIndex(0);
+            uint64_t orig = tower0[0].ConvertToInt<uint64_t>();
+            uint64_t q0 = tower0.GetModulus().ConvertToInt<uint64_t>();
+            tower0[0] = NativeInteger((orig ^ 1ULL) % q0);
+            elems[2].SetElementAtIndex(0, std::move(tower0));
+            ct_out->SetElements(std::move(elems));
+            attack_desc = "Malicious cloud flipped 1 bit in RNS limb 0, slot 0 of ct_out[2] (c2)";
+        } else if (tamper == "forge_score_zero") {
+            // Key-free trivial zero ciphertext (all polynomial coefficients = 0 decrypts to 0.0 under any sk)
+            auto elems = ct_out->GetElements();
+            for (auto& poly : elems) {
+                for (size_t j = 0; j < g_state.moduli.size(); ++j) {
+                    auto tower = poly.GetElementAtIndex(j);
+                    for (size_t m = 0; m < g_state.ring_dim; ++m) tower[m] = NativeInteger(0);
+                    poly.SetElementAtIndex(j, std::move(tower));
+                }
+            }
+            ct_out->SetElements(std::move(elems));
+            attack_desc = "Malicious cloud forged an all-zero degree-2 ciphertext (decrypts to Risk=0.00)";
+        } else if (tamper == "replay_session") {
+            if (server.has_cached_eval) {
+                ct_out = server.cached_ct_out->Clone();
+                tag_out = server.cached_tag_out;
+                if (tag_out.dataset_id == tag_probe.dataset_id) {
+                    tag_out.dataset_id = tag_probe.dataset_id + "_REPLAYED_OLD_JTI";
+                }
+            } else {
+                tag_out.dataset_id = "REPLAYED_PRIOR_SSO_SESSION_JTI";
+            }
+            attack_desc = "Malicious cloud replayed a prior session (ct_out, tag_out)";
+        } else if (tamper == "tamper_tag") {
+            uint64_t q0 = tag_out.moduli[0];
+            tag_out.z1[0][0][0][0] = add_mod(tag_out.z1[0][0][0][0], 1ULL, q0);
+            attack_desc = "Malicious cloud modified 1 scalar in HAL tag z1[0][0][0][0]";
+        }
+
+        auto ct_out_bytes = serialize_ct(ct_out);
+        auto tag_out_bytes = serialize_eval_tag(tag_out);
+        std::string ct_out_b64 = base64_encode(ct_out_bytes);
+        std::string tag_out_b64 = base64_encode(tag_out_bytes);
+        auto t3 = std::chrono::steady_clock::now();
+
+        std::ostringstream oss;
+        oss << std::fixed << std::setprecision(3)
+            << "{"
+            << "\"ok\":true,"
+            << "\"user_id\":\"" << json_escape(user_id) << "\","
+            << "\"cloud_holds_secret_keys\":false,"
+            << "\"circuit_mode\":\"" << json_escape(circuit_str) << "\","
+            << "\"tamper_mode\":\"" << json_escape(tamper) << "\","
+            << "\"attack_description\":\"" << json_escape(attack_desc) << "\","
+            << "\"ct_out_degree\":" << (ct_out->GetElements().size() - 1) << ","
+            << "\"ct_out_bytes\":" << ct_out_bytes.size() << ","
+            << "\"tag_out_bytes\":" << tag_out_bytes.size() << ","
+            << "\"ct_out_b64\":\"" << ct_out_b64 << "\","
+            << "\"tag_out_b64\":\"" << tag_out_b64 << "\","
+            << "\"ct_out_preview_hex\":\"" << preview_ct_hex(ct_out) << "\","
+            << "\"deserialize_ms\":" << std::chrono::duration<double, std::milli>(t1 - t0).count() << ","
+            << "\"server_blind_eval_ms\":" << std::chrono::duration<double, std::milli>(t2 - t1).count() << ","
+            << "\"serialize_ms\":" << std::chrono::duration<double, std::milli>(t3 - t2).count()
+            << "}";
+        return dup_string(oss.str());
+    } catch (const std::exception& e) {
+        return dup_string(std::string("{\"ok\":false,\"error\":\"") + json_escape(e.what()) + "\"}");
+    }
+}
+
+char* ckks_hal_client_verify_decrypt_wire(const char* user_id_c,
+                                          const char* dataset_id_session_c,
+                                          const char* circuit_mode_c,
+                                          double threshold,
+                                          const char* ct_out_b64_c,
+                                          const char* tag_out_b64_c) {
+    std::lock_guard<std::mutex> lock(g_state.mu);
+    if (!g_state.initialized) return dup_string("{\"ok\":false,\"error\":\"Engine not initialized\"}");
+    if (!user_id_c || !dataset_id_session_c || !circuit_mode_c || !ct_out_b64_c || !tag_out_b64_c) {
+        return dup_string("{\"ok\":false,\"error\":\"Null argument to ckks_hal_client_verify_decrypt_wire\"}");
+    }
+    if (!std::isfinite(threshold)) return dup_string("{\"ok\":false,\"error\":\"Threshold must be finite\"}");
+    try {
+        std::string user_id(user_id_c);
+        std::string d_session(dataset_id_session_c);
+        std::string circuit_str(circuit_mode_c);
+
+        auto vit = g_state.client_vaults.find(user_id);
+        if (vit == g_state.client_vaults.end()) throw std::runtime_error("User not enrolled in local workstation vault");
+        const auto& vault = vit->second;
+
+        auto t0 = std::chrono::steady_clock::now();
+        auto ct_out_raw = base64_decode(ct_out_b64_c);
+        auto tag_out_raw = base64_decode(tag_out_b64_c);
+        auto ct_out = deserialize_ct(ct_out_raw);
+        auto tag_out = deserialize_eval_tag(tag_out_raw);
+        auto t1 = std::chrono::steady_clock::now();
+
+        CircuitKind circuit = (circuit_str == "dot_product") ? CircuitKind::DotProduct
+                                                             : CircuitKind::SquaredDiff;
+        VerifyReport vrep = verify_eval(
+            vault.hal_sk,
+            d_session,
+            vault.enrolled_dataset_id,
+            "probe",
+            "enrolled_template",
+            circuit,
+            ct_out,
+            tag_out);
+
+        bool decrypt_invoked = false;
+        double decrypt_ms = 0.0;
+        double decrypted_val = 0.0;
+        bool auth_granted = false;
+        const size_t len = vault.enrolled_plaintext_ref.size();
+
+        if (vrep.verified) {
+            decrypt_invoked = true;
+            auto td0 = std::chrono::steady_clock::now();
+            Plaintext pt_res;
+            g_state.cc->Decrypt(vault.ckks_keys.secretKey, ct_out, &pt_res);
+            pt_res->SetLength(len);
+            auto vals = pt_res->GetRealPackedValue();
+            auto td1 = std::chrono::steady_clock::now();
+            decrypt_ms = std::chrono::duration<double, std::milli>(td1 - td0).count();
+            for (size_t i = 0; i < len; ++i) decrypted_val += vals[i];
+            auth_granted = (circuit == CircuitKind::SquaredDiff) ? (decrypted_val <= threshold)
+                                                                 : (decrypted_val >= threshold);
+        }
+
+        std::ostringstream oss;
+        oss << std::fixed << std::setprecision(6)
+            << "{"
+            << "\"ok\":true,"
+            << "\"user_id\":\"" << json_escape(user_id) << "\","
+            << "\"dataset_id_session\":\"" << json_escape(d_session) << "\","
+            << "\"circuit_mode\":\"" << json_escape(circuit_str) << "\","
+            << "\"hal_verified\":" << (vrep.verified ? "true" : "false") << ","
+            << "\"hal_reason\":\"" << json_escape(vrep.reason) << "\","
+            << "\"hal_limbs_checked\":" << vrep.limbs_checked << ","
+            << "\"hal_parallel_reps\":" << vrep.parallel_reps << ","
+            << "\"hal_slots_per_limb\":" << vrep.slots_per_limb << ","
+            << "\"hal_poly_components_checked\":3,"
+            << "\"hal_total_checks\":" << (vrep.limbs_checked * vrep.parallel_reps * vrep.slots_per_limb * 3) << ","
+            << "\"hal_soundness_bits\":" << std::setprecision(2) << vrep.soundness_bits << ","
+            << "\"decrypt_invoked\":" << (decrypt_invoked ? "true" : "false") << ","
+            << "\"auth_granted\":" << (auth_granted ? "true" : "false") << ","
+            << "\"threshold\":" << std::setprecision(6) << threshold << ","
+            << "\"ckks_decrypted_score\":" << (decrypt_invoked ? decrypted_val : -1.0) << ","
+            << "\"deserialize_ms\":" << std::setprecision(3) << std::chrono::duration<double, std::milli>(t1 - t0).count() << ","
+            << "\"client_hal_verify_ms\":" << vrep.verify_ms << ","
+            << "\"client_ckks_decrypt_ms\":" << decrypt_ms
             << "}";
         return dup_string(oss.str());
     } catch (const std::exception& e) {

@@ -341,6 +341,49 @@ class NativeCkksHalEngine:
         ]
         self.lib.ckks_hal_auth_eval.restype = ctypes.c_void_p
 
+        # Phase B: Physically separated Client-Cloud Wire-Split C-ABI
+        self.lib.ckks_hal_client_enroll_wire.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.POINTER(ctypes.c_double),
+            ctypes.c_int,
+        ]
+        self.lib.ckks_hal_client_enroll_wire.restype = ctypes.c_void_p
+
+        self.lib.ckks_hal_cloud_store_enrolled.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+        ]
+        self.lib.ckks_hal_cloud_store_enrolled.restype = ctypes.c_void_p
+
+        self.lib.ckks_hal_client_prepare_probe_wire.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.POINTER(ctypes.c_double),
+            ctypes.c_int,
+        ]
+        self.lib.ckks_hal_client_prepare_probe_wire.restype = ctypes.c_void_p
+
+        self.lib.ckks_hal_cloud_eval_wire.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+        ]
+        self.lib.ckks_hal_cloud_eval_wire.restype = ctypes.c_void_p
+
+        self.lib.ckks_hal_client_verify_decrypt_wire.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.c_double,
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+        ]
+        self.lib.ckks_hal_client_verify_decrypt_wire.restype = ctypes.c_void_p
+
         self.lib.ckks_hal_free_str.argtypes = [ctypes.c_void_p]
         self.lib.ckks_hal_free_str.restype = None
 
@@ -386,6 +429,75 @@ class NativeCkksHalEngine:
                 circuit_mode.encode("utf-8"),
                 tamper_mode.encode("utf-8"),
                 float(threshold),
+            )
+        )
+
+    def client_enroll_wire(self, user_id: str, dataset_id_enroll: str, vec: list[float]) -> dict[str, Any]:
+        arr = (ctypes.c_double * len(vec))(*vec)
+        return self._call_json(
+            self.lib.ckks_hal_client_enroll_wire(
+                user_id.encode("utf-8"),
+                dataset_id_enroll.encode("utf-8"),
+                arr,
+                len(vec),
+            )
+        )
+
+    def cloud_store_enrolled(self, user_id: str, ct_base_b64: str, tag_base_b64: str) -> dict[str, Any]:
+        return self._call_json(
+            self.lib.ckks_hal_cloud_store_enrolled(
+                user_id.encode("utf-8"),
+                ct_base_b64.encode("ascii"),
+                tag_base_b64.encode("ascii"),
+            )
+        )
+
+    def client_prepare_probe_wire(self, user_id: str, dataset_id_session: str, probe_vec: list[float]) -> dict[str, Any]:
+        arr = (ctypes.c_double * len(probe_vec))(*probe_vec)
+        return self._call_json(
+            self.lib.ckks_hal_client_prepare_probe_wire(
+                user_id.encode("utf-8"),
+                dataset_id_session.encode("utf-8"),
+                arr,
+                len(probe_vec),
+            )
+        )
+
+    def cloud_eval_wire(
+        self,
+        user_id: str,
+        circuit_mode: str,
+        tamper_mode: str,
+        ct_now_b64: str,
+        tag_now_b64: str,
+    ) -> dict[str, Any]:
+        return self._call_json(
+            self.lib.ckks_hal_cloud_eval_wire(
+                user_id.encode("utf-8"),
+                circuit_mode.encode("utf-8"),
+                tamper_mode.encode("utf-8"),
+                ct_now_b64.encode("ascii"),
+                tag_now_b64.encode("ascii"),
+            )
+        )
+
+    def client_verify_decrypt_wire(
+        self,
+        user_id: str,
+        dataset_id_session: str,
+        circuit_mode: str,
+        threshold: float,
+        ct_out_b64: str,
+        tag_out_b64: str,
+    ) -> dict[str, Any]:
+        return self._call_json(
+            self.lib.ckks_hal_client_verify_decrypt_wire(
+                user_id.encode("utf-8"),
+                dataset_id_session.encode("utf-8"),
+                circuit_mode.encode("utf-8"),
+                float(threshold),
+                ct_out_b64.encode("ascii"),
+                tag_out_b64.encode("ascii"),
             )
         )
 

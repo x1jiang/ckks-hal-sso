@@ -1,0 +1,41 @@
+# Two-container Zero-Trust Wire-Split deployment:
+#   1. cloud-eval : Stateless zero-key blind OpenFHE/HAL evaluator (ZERO secret keys in RAM)
+#   2. idp-broker : Drop-in OAuth 2.1 / OIDC Provider + Shadow Mode + Oblivious P-256 UPPRESSO
+#
+# Run locally:
+#   docker compose -f docker-compose.split.yml up --build
+#
+# Then run the standalone workstation agent on your laptop (where sk_CKKS + sk_HAL stay local):
+#   python client_agent/agent.py demo --cloud-url http://127.0.0.1:8081 --idp-url http://127.0.0.1:8080
+
+services:
+  cloud-eval:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["uvicorn", "cloud_eval_app:app", "--host", "0.0.0.0", "--port", "8081"]
+    ports:
+      - "8081:8081"
+    environment:
+      - CKKS_HAL_ROLE=cloud_only
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/healthz')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  idp-broker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8080"]
+    ports:
+      - "8080:8080"
+    environment:
+      - CKKS_HAL_ENFORCEMENT_MODE=${CKKS_HAL_ENFORCEMENT_MODE:-shadow}
+      - CKKS_HAL_ISSUER_URL=${CKKS_HAL_ISSUER_URL:-http://127.0.0.1:8080}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3

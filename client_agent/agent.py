@@ -1,0 +1,408 @@
+"""Standalone Clinical Workstation Agent (Phase B: True Client-Cloud Wire Split).
+
+All sensitive material stays strictly inside this workstation process:
+- sk_CKKS (OpenFHE 128-bit PQ secret decryption key)
+- sk_HAL  (Hardened CF13 t=3 parallel RNS MAC keys & PRF keys)
+- ES256 DPoP hardware-bound private key (RFC 9449)
+- Ephemeral NIST P-256 UPPRESSO blinding scalar r
+
+Only serialized RNS ciphertexts, HAL tags, and blinded P-256 points leave the device.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import secrets
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+from cryptography.hazmat.primitives.asymmetric import ec
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+WEBAPP_DIR = REPO_ROOT / "webapp"
+if str(WEBAPP_DIR) not in sys.path:
+    sys.path.insert(0, str(WEBAPP_DIR))
+
+from sso_protocol import (  # noqa: E402
+    NativeCkksHalEngine,
+    _P256_N,
+    _p256_scalar_mul,
+    b64url_decode,
+    b64url_encode,
+    ec_public_key_to_jwk,
+    jwk_to_ec_public_key,
+    p256_compress,
+    p256_hash_to_point,
+    scale_for_ckks,
+    sign_es256_jwt,
+    validate_context_vec,
+    verify_es256_jwt,
+)
+from oidc_provider import _p256_decompress  # noqa: E402
+
+
+DEFAULT_NORMAL_BASELINE = [0.96, 0.94, 0.98, 0.92, 0.94, 0.95, 0.90, 0.97]
+DEFAULT_NORMAL_PROBE = [0.95, 0.94, 0.98, 0.93, 0.94, 0.95, 0.91, 0.97]
+DEFAULT_STOLEN_PROBE = [0.08, 0.12, 0.22, 0.05, 0.10, 0.08, 0.16, 0.28]
+
+
+class WorkstationAgent:
+    """Trusted clinician workstation crypto agent talking to untrusted cloud + OIDC IdP over HTTP."""
+
+    def __init__(
+        self,
+        quantum_security: bool = True,
+        engine: NativeCkksHalEngine | None = None,
+        init_engine: bool = True,
+    ) -> None:
+        self.engine = engine or NativeCkksHalEngine()
+        self.engine_status = self.engine.init(quantum_security=quantum_security) if init_engine else {}
+        self.dpop_priv = ec.generate_private_key(ec.SECP256R1())
+        self.dpop_pub = self.dpop_priv.public_key()
+        self.dpop_jwk = ec_public_key_to_jwk(self.dpop_pub)
+
+    def enroll(
+        self,
+        *,
+        user_id: str,
+        baseline_signals: list[float],
+        cloud_client: httpx.Client,
+        dataset_id_enroll: str | None = None,
+    ) -> dict[str, Any]:
+        """Generate sk_CKKS + sk_HAL locally and upload ONLY encrypted (ct_base, tag_base) to cloud."""
+        raw = validate_context_vec(baseline_signals)
+        scaled = scale_for_ckks(raw)
+        d_enroll = dataset_id_enroll or f"D_ENROLL_{user_id}_{secrets.token_hex(4)}"
+
+        local_enr = self.engine.client_enroll_wire(user_id, d_enroll, scaled)
+        if not local_enr.get("ok"):
+            raise RuntimeError(local_enr.get("error", "Local workstation enroll failed"))
+
+        resp = cloud_client.post(
+            "/api/cloud/enroll",
+            json={
+                "user_id": user_id,
+                "ct_base_b64": local_enr["ct_base_b64"],
+                "tag_base_b64": local_enr["tag_base_b64"],
+            },
+        )
+        resp.raise_for_status()
+        cloud_res = resp.json()
+        return {
+            "ok": True,
+            "user_id": user_id,
+            "enrolled_dataset_id": d_enroll,
+            "workstation_holds_secret_keys": True,
+            "cloud_holds_secret_keys": cloud_res.get("cloud_holds_secret_keys", False),
+            "wire_bytes": {
+                "ct_base_bytes": local_enr["ct_base_bytes"],
+                "tag_base_bytes": local_enr["tag_base_bytes"],
+                "total_upload_bytes": local_enr["ct_base_bytes"] + local_enr["tag_base_bytes"],
+            },
+            "timings_ms": {
+                "keygen_ms": local_enr["keygen_ms"],
+                "encrypt_ms": local_enr["encrypt_ms"],
+                "hal_auth_ms": local_enr["hal_auth_ms"],
+                "serialize_ms": local_enr["serialize_ms"],
+                "cloud_deserialize_ms": cloud_res["deserialize_ms"],
+            },
+        }
+
+    def run_wire_split_oidc_login(
+        self,
+        *,
+        user_id: str,
+        rp_id: str,
+        client_id: str,
+        redirect_uri: str,
+        probe_signals: list[float],
+        cloud_client: httpx.Client,
+        idp_client: httpx.Client,
+        circuit_mode: str = "squared_diff",
+        tamper_mode: str = "none",
+        threshold: float = 0.15,
+        enforcement_mode: str | None = None,
+    ) -> dict[str, Any]:
+        """Execute full physically separated Zero-Trust OIDC login:
+        1. Oblivious P-256 UPPRESSO blinding with IdP (zero plaintext rp_id sent to IdP)
+        2. Local CKKS encrypt + HAL Auth -> upload ONLY (ct_now, tag_now) to blind cloud /api/cloud/eval
+        3. Local constant-time HAL Verify-Before-Decrypt (294,912 checks over c0,c1,c2) -> Decrypt if valid
+        4. OAuth 2.1 Authorization Code + PKCE S256 + RFC 9449 DPoP token exchange + JWKS verification
+        """
+        t_all0 = time.perf_counter()
+
+        # Step 1: Oblivious NIST P-256 UPPRESSO blinding (IdP never receives rp_id!)
+        g_rp = p256_hash_to_point(rp_id)
+        r_blind = secrets.randbelow(_P256_N - 1) + 1
+        p_blind = _p256_scalar_mul(r_blind, g_rp)
+        p_blind_b64u = b64url_encode(p256_compress(p_blind))
+
+        up_resp = idp_client.post(
+            "/oauth2/uppresso/blind-eval",
+            json={"user_id": user_id, "p_blind_b64u": p_blind_b64u},
+        )
+        up_resp.raise_for_status()
+        up_data = up_resp.json()
+        q_blind = _p256_decompress(b64url_decode(up_data["q_blind_b64u"]))
+        r_inv = pow(r_blind, _P256_N - 2, _P256_N)
+        q_unblind = _p256_scalar_mul(r_inv, q_blind)
+        sub_pair = f"pair_{hashlib.sha256(p256_compress(q_unblind)).hexdigest()[:24]}"
+        # Verify RP opening invariant locally: r * H(rp_id) == P_blind and r * Q_unblind == Q_blind
+        rp_opening_ok = (_p256_scalar_mul(r_blind, g_rp) == p_blind) and (_p256_scalar_mul(r_blind, q_unblind) == q_blind)
+
+        # Step 2: Workstation encrypts live 8-signal context & authenticates HAL tag bound to session
+        jti_session = secrets.token_hex(12)
+        d_session = hashlib.sha256(
+            f"wire_split|{up_data['uppresso_pid_rp']}|{jti_session}|{circuit_mode}".encode("utf-8")
+        ).hexdigest()[:32]
+        scaled_probe = scale_for_ckks(validate_context_vec(probe_signals))
+        prep = self.engine.client_prepare_probe_wire(user_id, d_session, scaled_probe)
+        if not prep.get("ok"):
+            raise RuntimeError(prep.get("error", "Workstation probe preparation failed"))
+
+        # Step 3: Send ONLY (ct_now, tag_now) over HTTP to zero-key blind cloud evaluator
+        eval_resp = cloud_client.post(
+            "/api/cloud/eval",
+            json={
+                "user_id": user_id,
+                "circuit_mode": circuit_mode,
+                "tamper_mode": tamper_mode,
+                "ct_now_b64": prep["ct_now_b64"],
+                "tag_now_b64": prep["tag_now_b64"],
+            },
+        )
+        eval_resp.raise_for_status()
+        cloud_eval = eval_resp.json()
+
+        # Step 4: Workstation runs constant-time HAL Verify-Before-Decrypt (294,912 checks over c0,c1,c2)
+        ver = self.engine.client_verify_decrypt_wire(
+            user_id=user_id,
+            dataset_id_session=d_session,
+            circuit_mode=circuit_mode,
+            threshold=threshold,
+            ct_out_b64=cloud_eval["ct_out_b64"],
+            tag_out_b64=cloud_eval["tag_out_b64"],
+        )
+        if not ver.get("ok"):
+            raise RuntimeError(ver.get("error", "Workstation verify/decrypt failed"))
+
+        crypto_total_ms = (
+            prep["encrypt_ms"]
+            + prep["hal_auth_ms"]
+            + cloud_eval["server_blind_eval_ms"]
+            + ver["client_hal_verify_ms"]
+            + ver["client_ckks_decrypt_ms"]
+        )
+
+        # Step 5: OAuth 2.1 + PKCE S256 Authorization Request to OIDC IdP
+        code_verifier = b64url_encode(secrets.token_bytes(32))
+        code_challenge = b64url_encode(hashlib.sha256(code_verifier.encode("ascii")).digest())
+        nonce = secrets.token_urlsafe(16)
+        state_val = secrets.token_urlsafe(12)
+
+        auth_payload = {
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": "openid profile clinical_risk",
+            "state": state_val,
+            "nonce": nonce,
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+            "user_id": user_id,
+            "circuit_mode": circuit_mode,
+            "threshold": threshold,
+            "enforcement_mode": enforcement_mode,
+            "uppresso_pid_rp": up_data["uppresso_pid_rp"],
+            "uppresso_sub_blind": up_data["sub_blind"],
+            "client_agent_result": {
+                "hal_verified": ver["hal_verified"],
+                "decrypt_invoked": ver["decrypt_invoked"],
+                "auth_granted": ver["auth_granted"],
+                "hal_total_checks": ver["hal_total_checks"],
+                "total_ms": crypto_total_ms,
+            },
+        }
+        auth_resp = idp_client.post("/oauth2/authorize", json=auth_payload)
+        auth_data = auth_resp.json()
+
+        token_data: dict[str, Any] | None = None
+        id_token_verified = False
+        id_token_claims: dict[str, Any] = {}
+        userinfo_data: dict[str, Any] | None = None
+
+        if auth_resp.status_code == 200 and auth_data.get("ok"):
+            # Build RFC 9449 DPoP proof bound to /oauth2/token
+            base_url = str(idp_client.base_url).rstrip("/")
+            token_htu = f"{base_url}/oauth2/token"
+            dpop_jwt = sign_es256_jwt(
+                {"alg": "ES256", "typ": "dpop+jwt", "jwk": self.dpop_jwk},
+                {"jti": secrets.token_hex(12), "htm": "POST", "htu": token_htu, "iat": int(time.time())},
+                self.dpop_priv,
+            )
+            tok_resp = idp_client.post(
+                "/oauth2/token",
+                headers={"DPoP": dpop_jwt},
+                json={
+                    "grant_type": "authorization_code",
+                    "code": auth_data["code"],
+                    "redirect_uri": redirect_uri,
+                    "client_id": client_id,
+                    "code_verifier": code_verifier,
+                },
+            )
+            tok_resp.raise_for_status()
+            token_data = tok_resp.json()
+
+            # Verify id_token signature directly against published /.well-known -> /oauth2/jwks.json
+            jwks = idp_client.get("/oauth2/jwks.json").json()
+            idp_pub = jwk_to_ec_public_key(jwks["keys"][0])
+            id_token_verified, _, id_token_claims, _ = verify_es256_jwt(token_data["id_token"], idp_pub)
+
+            ui_resp = idp_client.get(
+                "/oauth2/userinfo",
+                headers={"Authorization": f"DPoP {token_data['access_token']}"},
+            )
+            ui_resp.raise_for_status()
+            userinfo_data = ui_resp.json()
+
+        e2e_ms = (time.perf_counter() - t_all0) * 1000.0
+        return {
+            "ok": True,
+            "wire_split": True,
+            "cloud_holds_secret_keys": cloud_eval.get("cloud_holds_secret_keys", False),
+            "idp_observed_plaintext_rp": up_data.get("idp_observed_plaintext_rp", False),
+            "uppresso": {
+                "pid_rp": up_data["uppresso_pid_rp"],
+                "sub_blind": up_data["sub_blind"],
+                "sub_pair_unblinded": sub_pair,
+                "rp_opening_verified": rp_opening_ok,
+            },
+            "workstation_verify": ver,
+            "oidc_authorize": auth_data,
+            "oidc_token_issued": token_data is not None,
+            "id_token_jwks_verified": id_token_verified,
+            "id_token_claims": id_token_claims,
+            "userinfo": userinfo_data,
+            "wire_bytes": {
+                "ct_now_bytes": prep["ct_now_bytes"],
+                "tag_now_bytes": prep["tag_now_bytes"],
+                "ct_out_bytes": cloud_eval["ct_out_bytes"],
+                "tag_out_bytes": cloud_eval["tag_out_bytes"],
+                "upload_total_bytes": prep["ct_now_bytes"] + prep["tag_now_bytes"],
+                "download_total_bytes": cloud_eval["ct_out_bytes"] + cloud_eval["tag_out_bytes"],
+            },
+            "timings_ms": {
+                "workstation_encrypt_ms": prep["encrypt_ms"],
+                "workstation_hal_auth_ms": prep["hal_auth_ms"],
+                "workstation_serialize_ms": prep["serialize_ms"],
+                "cloud_deserialize_ms": cloud_eval["deserialize_ms"],
+                "cloud_blind_eval_ms": cloud_eval["server_blind_eval_ms"],
+                "cloud_serialize_ms": cloud_eval["serialize_ms"],
+                "workstation_deserialize_ms": ver["deserialize_ms"],
+                "workstation_hal_verify_ms": ver["client_hal_verify_ms"],
+                "workstation_decrypt_ms": ver["client_ckks_decrypt_ms"],
+                "crypto_compute_total_ms": round(crypto_total_ms, 3),
+                "e2e_http_total_ms": round(e2e_ms, 2),
+            },
+        }
+
+
+def build_local_daemon_app(cloud_url: str, idp_url: str):
+    """Lightweight localhost workstation helper for browser extensions / MDM deployments."""
+    from fastapi import FastAPI
+    from pydantic import BaseModel
+
+    daemon = FastAPI(title="CKKS-HAL-SSO Workstation Agent (Localhost)", version="1.3.0")
+    agent = WorkstationAgent(quantum_security=True)
+
+    class DaemonLoginReq(BaseModel):
+        user_id: str = "dr.chen"
+        rp_id: str = "redcap.healthcenter.example"
+        client_id: str = "redcap-enclave"
+        redirect_uri: str = "http://127.0.0.1:8787/callback"
+        probe_signals: list[float] = DEFAULT_NORMAL_PROBE
+        baseline_signals: list[float] = DEFAULT_NORMAL_BASELINE
+        circuit_mode: str = "squared_diff"
+        tamper_mode: str = "none"
+        threshold: float = 0.15
+        enforcement_mode: str | None = None
+
+    @daemon.get("/healthz")
+    def healthz() -> dict[str, Any]:
+        return {"ok": True, "role": "workstation_agent", "holds_secret_keys_locally": True}
+
+    @daemon.post("/agent/login")
+    def agent_login(req: DaemonLoginReq) -> dict[str, Any]:
+        with httpx.Client(base_url=cloud_url, timeout=30.0) as cloud_c, httpx.Client(
+            base_url=idp_url, timeout=30.0
+        ) as idp_c:
+            agent.enroll(user_id=req.user_id, baseline_signals=req.baseline_signals, cloud_client=cloud_c)
+            return agent.run_wire_split_oidc_login(
+                user_id=req.user_id,
+                rp_id=req.rp_id,
+                client_id=req.client_id,
+                redirect_uri=req.redirect_uri,
+                probe_signals=req.probe_signals,
+                cloud_client=cloud_c,
+                idp_client=idp_c,
+                circuit_mode=req.circuit_mode,
+                tamper_mode=req.tamper_mode,
+                threshold=req.threshold,
+                enforcement_mode=req.enforcement_mode,
+            )
+
+    return daemon
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="CKKS-HAL-SSO Standalone Workstation Agent")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    demo_p = sub.add_parser("demo", help="Run a live wire-split enroll + OIDC login against cloud + IdP servers")
+    demo_p.add_argument("--cloud-url", default="http://127.0.0.1:8081")
+    demo_p.add_argument("--idp-url", default="http://127.0.0.1:8080")
+    demo_p.add_argument("--user", default="dr.chen")
+    demo_p.add_argument("--rp", default="redcap.healthcenter.example")
+    demo_p.add_argument("--client-id", default="redcap-enclave")
+    demo_p.add_argument("--tamper", default="none")
+    demo_p.add_argument("--mode", default=None, choices=[None, "enforce", "shadow"])
+
+    serve_p = sub.add_parser("serve", help="Run localhost workstation daemon for browser extensions / MDM")
+    serve_p.add_argument("--host", default="127.0.0.1")
+    serve_p.add_argument("--port", type=int, default=8787)
+    serve_p.add_argument("--cloud-url", default="http://127.0.0.1:8081")
+    serve_p.add_argument("--idp-url", default="http://127.0.0.1:8080")
+
+    args = parser.parse_args()
+    if args.cmd == "demo":
+        agent = WorkstationAgent(quantum_security=True)
+        with httpx.Client(base_url=args.cloud_url, timeout=30.0) as cloud_c, httpx.Client(
+            base_url=args.idp_url, timeout=30.0
+        ) as idp_c:
+            enr = agent.enroll(user_id=args.user, baseline_signals=DEFAULT_NORMAL_BASELINE, cloud_client=cloud_c)
+            res = agent.run_wire_split_oidc_login(
+                user_id=args.user,
+                rp_id=args.rp,
+                client_id=args.client_id,
+                redirect_uri="http://127.0.0.1:8787/callback",
+                probe_signals=DEFAULT_NORMAL_PROBE,
+                cloud_client=cloud_c,
+                idp_client=idp_c,
+                tamper_mode=args.tamper,
+                enforcement_mode=args.mode,
+            )
+        print(json.dumps({"enroll": enr, "login": res}, indent=2))
+    elif args.cmd == "serve":
+        import uvicorn
+
+        uvicorn.run(build_local_daemon_app(args.cloud_url, args.idp_url), host=args.host, port=args.port)
+
+
+if __name__ == "__main__":
+    main()

@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
+from oidc_provider import build_oidc_and_cloud_router
 from sso_protocol import CkksHalSsoOrchestrator
 
 logger = logging.getLogger("ckks_hal_sso")
@@ -20,11 +21,13 @@ STATIC_DIR = BASE_DIR / "static"
 
 app = FastAPI(
     title="CKKS-HAL-SSO · Healthcare Zero-Trust Encrypted SSO",
-    description="OpenFHE v1.6.1 CKKSRNS (128-bit PQ) + Hardened HAL CF13 + Privacy-Preserving Clinical Context Risk SSO",
-    version="1.2.0",
+    description="OpenFHE v1.6.1 CKKSRNS (128-bit PQ) + Hardened HAL CF13 + OIDC/Shadow Mode + Blind Cloud Wire Split",
+    version="1.3.0",
 )
 
 orchestrator = CkksHalSsoOrchestrator()
+oidc_router, oidc_state = build_oidc_and_cloud_router(orchestrator)
+app.include_router(oidc_router)
 
 
 class ReinitRequest(BaseModel):

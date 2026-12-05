@@ -4,38 +4,35 @@
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-ckkssso.cloud.run-0d7a5f)](https://ckkssso.cloud.run/)
 [![Simplified Explanation](https://img.shields.io/badge/Simplified%20Guide-%2Foverview-0f172a)](https://ckkssso.cloud.run/overview)
+[![Testing Tutorial](https://img.shields.io/badge/Step--by--Step-Testing%20Tutorial-2563eb)](TESTING_TUTORIAL.md)
 [![License: MIT / BSD-2-Clause](https://img.shields.io/badge/License-MIT%20%2F%20BSD--2--Clause-blue.svg)](LICENSE)
 
-`CKKS-HAL-SSO` is an end-to-end C++20 / Python prototype of verifiable, post-quantum encrypted Zero-Trust Single Sign-On designed for hospital and academic health center workflows. It evaluates continuous 8-signal clinical login risk on an untrusted cloud without exposing plaintext clinician behavior, and mathematically verifies every polynomial component of the returned ciphertext **before** decryption is ever invoked.
+`CKKS-HAL-SSO` is an end-to-end C++17/20 and Python implementation of verifiable, post-quantum encrypted Zero-Trust Single Sign-On designed for hospital and academic health center workflows. It scores continuous 8-signal clinical workstation risk on an untrusted cloud without exposing plaintext clinician telemetry, verifies every polynomial component `(c₀, c₁, c₂)` of the returned ciphertext **before** decryption is ever invoked, and drops directly into existing enterprise SSO ecosystems via standard **OAuth 2.1 / OIDC**, **Shadow Mode**, and a **physically separated workstation-to-cloud wire split**.
 
-- **Live interactive workbench:** [https://ckkssso.cloud.run/](https://ckkssso.cloud.run/)
-- **Visual simplified explanation:** [https://ckkssso.cloud.run/overview](https://ckkssso.cloud.run/overview)
+- **Live interactive workbench:** https://ckkssso.cloud.run/
+- **Visual simplified explanation:** https://ckkssso.cloud.run/overview
+- **Step-by-step testing tutorial:** [TESTING_TUTORIAL.md](TESTING_TUTORIAL.md)
 - **Full protocol specification:** [PROTOCOL.md](PROTOCOL.md)
 
 ---
 
-## Core Architecture
+## Core Architecture & Plug-and-Play Capabilities
 
-| Layer | Implementation | Security / Privacy Guarantee |
+| Layer | Implementation | Security / Deployment Guarantee |
 |---|---|---|
 | **Encrypted Risk Engine** | OpenFHE v1.6.1 `CKKSRNS` (`FIXEDMANUAL`, `UNIFORM_TERNARY`, $N=16{,}384$, $\log_2 Q = 110 \le 411$) | $\ge 128$-bit post-quantum RLWE confidentiality (301-bit quantum headroom); zero plaintext signals or scores at the cloud |
-| **Verify-Before-Decrypt Gate** | Hardened HAL `CF13` (`engine/hal_cf13.hpp`, $t=3$ parallel RNS keys, `HMAC-SHA256` + `AES-256-CTR`, constant-time verify) | Checks all **294,912** polynomial-coefficient MAC equations (`16,384 slots × 2 limbs × 3 keys × 3 degree-2 polys (c₀, c₁, c₂)`) with forgery bound $\le 2^{-147}$; blocks 1-bit tampering on `c₀`, `c₁`, or `c₂`, forged `Risk = 0.00`, replay, and `IND-CPA^D` key probing (`0/100` adversarial decrypts) |
-| **Sender-Constrained Tokens** | OAuth 2.1 + PKCE `S256` + RFC 9449 `ES256` DPoP (`webapp/sso_protocol.py`) | Fail-closed `jkt`/`ath`/single-use `jti` check blocks stolen bearer tokens in `0.0 ms` before FHE runs |
-| **Portal-Blind Federation** | Oblivious NIST P-256 UPPRESSO (`P_blind = r · H(rp_id)`, `Q_blind = k_uid · P_blind`) + RFC 9901 SD-JWT | IdP never receives plaintext `rp_id`; deterministic unlinkable `sub_pair` per portal (`4/4` unlinkable); portal receives only `{clinical_risk_cleared: true}` |
-
-### Key Cryptographic & System Design Choices
-
-- **Non-Biometric Clinical Context (8 Signals):** Scores `ward_wifi`, `shift_schedule`, `device_posture`, `badge_proximity`, `chart_velocity`, `geo_campus`, `time_window`, and `session_hygiene` scaled by $1/\sqrt{8}$ (no immutable biometrics).
-- **Roaming Clinical Workstations:** Encrypted baselines (`ct_base`) are stored centrally in the cloud risk store while clinicians carry compact keys on a smartcard/passkey, avoiding per-workstation baseline replication.
-- **Exact Degree-2 Evaluation (Mode A):** Uses `EvalSub` + `EvalMultNoRelin` (no relinearization or rotation key-switching) so HAL `CF13` operates directly over exact OpenFHE `DCRTPoly` RNS-NTT limbs. The workstation decrypts the 8 verified slots locally and sums them (`error < 5 × 10⁻⁷`).
-- **Post-Quantum Migration Scope:** The CKKS evaluation core (128-bit PQ) and HAL `CF13` integrity gate (147-bit PQ, non-lattice finite-field + symmetric PRF) are post-quantum today. Outer OAuth `ES256` DPoP/SD-JWT signatures and `P-256` oblivious UPPRESSO blinding are standard classical ECC components queued for `ML-DSA-65` (FIPS 204), `SLH-DSA` (FIPS 205), and post-quantum OPRF upgrades.
+| **Verify-Before-Decrypt Gate** | Hardened HAL `CF13` (`engine/hal_cf13.hpp`, $t=3$ parallel RNS keys, `HMAC-SHA256` + `AES-256-CTR`, constant-time verify) | Checks all **294,912** polynomial-coefficient MAC equations (`16,384 slots × 2 limbs × 3 keys × 3 degree-2 polys (c₀, c₁, c₂)`) with forgery bound $\le 2^{-147}$; blocks 1-bit tampering on `c₀`, `c₁`, or `c₂`, forged `Risk = 0.00`, replay, and `IND-CPA^D` probing (`0/100` adversarial decrypts) |
+| **Drop-In OIDC & Shadow Mode** | `webapp/oidc_provider.py` (`/.well-known/openid-configuration`, `/oauth2/authorize`, `/oauth2/token`, `/oauth2/jwks.json`, `/oauth2/userinfo`) + `adapters/` | Connects directly to **Microsoft Entra ID EAM**, **Keycloak**, or **REDCap/JupyterHub** with zero app changes; **Shadow Mode** (`CKKS_HAL_ENFORCEMENT_MODE=shadow`) logs risk drift for 30-day pilots without clinician lockouts while still blocking active HAL tampering before decryption |
+| **True Client–Cloud Wire Split** | `client_agent/agent.py` + `webapp/cloud_eval_app.py` + `docker-compose.split.yml` | Keeps `sk_CKKS`, `sk_HAL`, DPoP key, and P-256 blinding scalar `r` strictly in the workstation process; stateless cloud evaluator holds **zero secret keys** (`cloud_holds_secret_keys: false`) |
+| **Portal-Blind Federation** | Oblivious NIST P-256 UPPRESSO (`P_blind = r · H(rp_id)`, `Q_blind = k_uid · P_blind`) + RFC 9449 DPoP + RFC 9901 SD-JWT | IdP never receives plaintext `rp_id`; deterministic unlinkable `sub_pair` per portal (`4/4` unlinkable); portal receives only `{clinical_risk_cleared: true}` |
 
 ---
 
-## Verified Performance & Security Benchmarks
+## Verified Benchmarks
 
-- **Local Post-Quantum (`n = 50`, Apple Silicon M-series):** `37.45 ± 1.61 ms` native C++ (`38.10 ± 1.64 ms` end-to-end API, `p95 = 39.48 ms`).
+- **Local Post-Quantum (`n = 50`, Apple Silicon M-series):** `37.45 ± 1.61 ms` native C++ (`38.10 ± 1.64 ms` single-host API, `p95 = 39.48 ms`).
 - **Cloud Run Post-Quantum (`n = 5`, 2 vCPU):** `41.43 ± 1.66 ms` (`4.66 ms` encrypt+auth, `16.05 ms` blind cloud eval, `13.54 ms` HAL verify, `4.98 ms` decrypt).
+- **3-Process OS-Isolated Wire Split (Workstation Agent ↔ Zero-Key Cloud ↔ OIDC IdP over HTTP):** `~37.3 ms` crypto compute / `~132 ms` full end-to-end HTTP including Base64 RNS serialization (`2.00 MiB` upload, `5.25 MiB` download) + OIDC PKCE + DPoP + JWKS verification.
 - **Numerical Fidelity:** `< 5 × 10⁻⁷` absolute error against plaintext `squared_diff` and `dot_product`.
 - **Adversarial Defense:** `100 / 100` attacks blocked with `0 / 100` calls to `OpenFHE::Decrypt` across `bitflip_c0`, `bitflip_c1`, `bitflip_c2`, `forge_score_zero`, `replay_session`, `tamper_tag`, and `forged_dpop`.
 
@@ -46,71 +43,60 @@
 ```text
 ckks_hal_sso/
 ├── engine/
-│   ├── hal_cf13.hpp           # Hardened HAL CF13 (CSPRNG, HMAC-SHA256/AES-256-CTR, CT verify across c0,c1,c2)
-│   ├── ckks_hal_engine.cpp    # OpenFHE v1.6.1 CKKSRNS + HAL C-ABI shared library
-│   ├── ckks_hal_test.cpp      # 11 C++ cryptographic & adversarial security unit tests
-│   └── CMakeLists.txt         # Build configuration for libckks_hal + ckks_hal_test
+│   ├── hal_cf13.hpp               # Hardened HAL CF13 (CSPRNG, HMAC-SHA256/AES-256-CTR, CT verify across c0,c1,c2)
+│   ├── ckks_hal_engine.cpp        # OpenFHE v1.6.1 CKKSRNS + HAL C-ABI + compact RNS-NTT binary wire codec
+│   ├── ckks_hal_test.cpp          # 13 C++ cryptographic, adversarial, and wire-split unit tests
+│   └── CMakeLists.txt             # Build configuration for libckks_hal + ckks_hal_test
 ├── webapp/
-│   ├── app.py                 # FastAPI backend + HSTS/security middleware
-│   ├── sso_protocol.py        # OAuth 2.1, PKCE S256, RFC 9449 DPoP, Oblivious P-256 UPPRESSO, SD-JWT
-│   ├── test_webapp.py         # 13 end-to-end API, tamper (c0/c1/c2), DPoP, and oblivious UPPRESSO tests
-│   ├── bench_sso.py           # Quick latency benchmark script
-│   ├── bench_jamia_paper.py   # Reproducible benchmark & adversarial evaluation suite
-│   ├── requirements.txt       # Python dependencies
-│   └── static/                # Interactive workbench (index.html) and simplified guide (overview.html)
-├── Dockerfile                 # Multi-stage Linux container (builds OpenFHE v1.6.1 + libckks_hal + runs tests)
-├── Dockerfile.fast            # Incremental webapp-only rebuild template
-├── cloudbuild.fast.yaml       # Parameterized Cloud Build config for fast webapp updates
-├── deploy_cloud_run.sh        # Parameterized Cloud Run deployment script (env vars)
-├── PROTOCOL.md                # Full technical protocol specification
-└── LICENSE                    # MIT + BSD-2-Clause third-party notice
+│   ├── app.py                     # FastAPI workbench + OIDC Provider + HSTS/security middleware
+│   ├── oidc_provider.py           # OAuth 2.1/OIDC Discovery, JWKS, PKCE S256, DPoP, Shadow Mode, /api/cloud/*
+│   ├── cloud_eval_app.py          # Standalone zero-key blind cloud evaluator (ZERO secret keys in RAM)
+│   ├── sso_protocol.py            # OAuth 2.1, PKCE S256, RFC 9449 DPoP, Oblivious P-256 UPPRESSO, SD-JWT
+│   ├── test_webapp.py             # 16 end-to-end API, tamper (c0/c1/c2), OIDC, Shadow Mode & wire-split tests
+│   ├── bench_jamia_paper.py       # Reproducible benchmark & adversarial evaluation suite
+│   └── static/                    # Interactive workbench (index.html) and simplified guide (overview.html)
+├── client_agent/
+│   └── agent.py                   # Standalone workstation agent (CLI + localhost daemon; keeps all keys local)
+├── adapters/
+│   ├── entra-id-eam/              # Microsoft Entra ID External Authentication Method (EAM) pilot kit
+│   ├── keycloak-spi/              # Keycloak OIDC Identity Broker import config for research enclaves
+│   └── redcap-oidc/               # Generic OIDC / REDCap / JupyterHub 3-variable drop-in config
+├── docker-compose.split.yml       # Two-container Zero-Trust split (zero-key cloud-eval + idp-broker)
+├── Dockerfile                     # Multi-stage Linux container (builds OpenFHE v1.6.1 + runs all 13 C++ tests)
+├── TESTING_TUTORIAL.md            # Complete step-by-step testing & integration tutorial
+├── PROTOCOL.md                    # Full technical protocol specification
+└── LICENSE                        # MIT + BSD-2-Clause third-party notice
 ```
 
 ---
 
-## Quick Start
+## Quick Start (Full Walkthrough in [TESTING_TUTORIAL.md](TESTING_TUTORIAL.md))
 
-### Option 1: Docker (Recommended — Zero Host Dependencies)
-
-The multi-stage `Dockerfile` builds OpenFHE v1.6.1, compiles `libckks_hal.so`, runs all 11 C++ security tests during build, and launches the interactive FastAPI workbench on port `8080`:
-
+### 1. Docker All-in-One (Zero Host Dependencies)
 ```bash
 docker build -t ckks-hal-sso .
-docker run --rm -p 8080:8080 ckks-hal-sso
+docker run --rm -p 8080:8080 -e CKKS_HAL_ENFORCEMENT_MODE=shadow ckks-hal-sso
+```
+Open http://127.0.0.1:8080 (workbench), `/overview` (simplified guide), or `/.well-known/openid-configuration` (OIDC discovery).
+
+### 2. True 3-Process Zero-Trust Wire Split (Workstation Agent ↔ Zero-Key Cloud ↔ OIDC IdP)
+```bash
+# Launch zero-key cloud evaluator (:8081) + OIDC IdP broker (:8080)
+docker compose -f docker-compose.split.yml up --build -d
+
+# Run the standalone workstation agent (sk_CKKS and sk_HAL never leave your machine)
+python client_agent/agent.py demo \
+  --cloud-url http://127.0.0.1:8081 \
+  --idp-url http://127.0.0.1:8080
 ```
 
-Then open [http://127.0.0.1:8080](http://127.0.0.1:8080) (and `/overview` for the visual simplified explanation).
-
-### Option 2: Native macOS / Linux Build
-
-1. **Build OpenFHE v1.6.1** (or install system-wide via CMake) and point `CMAKE_PREFIX_PATH` to its install prefix.
-2. **Compile the C++ Engine & Run All 11 Security Tests:**
-
+### 3. Native C++ (`13/13`) & Python (`16/16`) Tests
 ```bash
-cmake -S engine -B engine/build -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH=/path/to/openfhe-install
+cmake -S engine -B engine/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/path/to/openfhe-install
 cmake --build engine/build
 ./engine/build/ckks_hal_test
-```
 
-3. **Run Python Integration Tests (13 Tests) & Start the Workbench:**
-
-```bash
-python3 -m venv .venv
-.venv/bin/pip install -r webapp/requirements.txt pytest httpx
-cd webapp
-../.venv/bin/pytest -v test_webapp.py
-../.venv/bin/uvicorn app:app --host 127.0.0.1 --port 8777
-```
-
-Open `http://127.0.0.1:8777`.
-
-### Reproducing Paper Benchmarks
-
-```bash
-cd webapp
-../.venv/bin/python bench_jamia_paper.py
+cd webapp && ../.venv/bin/pytest -v test_webapp.py
 ```
 
 ---
@@ -129,4 +115,4 @@ export GCP_REGION="us-central1"
 
 ## Security Disclaimer
 
-This repository is a research prototype demonstrating verifiable post-quantum encrypted Zero-Trust SSO. Before production clinical deployment, organizations should pair the workstation client with hardware-backed key storage (FIDO2/TPM/PIV), complete independent side-channel and cryptographic audits, and follow institutional post-quantum migration timelines for outer OAuth `ES256` and `P-256` primitives.
+This repository is a research prototype demonstrating verifiable post-quantum encrypted Zero-Trust SSO. Before production clinical deployment, organizations should pair the workstation agent with hardware-backed key storage (FIDO2/TPM/PIV), complete independent cryptographic and side-channel audits, and follow institutional post-quantum migration timelines for outer OAuth `ES256` and `P-256` primitives (`ML-DSA-65`, `SLH-DSA`, and post-quantum OPRF).

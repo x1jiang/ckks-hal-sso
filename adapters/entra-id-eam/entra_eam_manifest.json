@@ -1,0 +1,19 @@
+{
+  "displayName": "CKKS-HAL-SSO Post-Quantum Zero-Trust Risk Gate",
+  "clientId": "entra-eam-pilot",
+  "discoveryEndpoint": "https://ckkssso.cloud.run/.well-known/openid-configuration",
+  "appId": "REPLACE_WITH_ENTRA_APP_REGISTRATION_ID",
+  "recommendedRollout": {
+    "phase1_shadow_30d": {
+      "enforcementMode": "shadow",
+      "conditionalAccessScope": "Opt-in pilot security group (e.g., Clinical Informatics / Research Enclave)",
+      "targetApps": ["REDCap", "OMOP / Clinical Research Portal"],
+      "expectedOutcome": "Scores logins under 128-bit PQ CKKS + 147-bit HAL CF13 (~41 ms) and logs shadow drift to /api/oidc/shadow-log without blocking clinicians."
+    },
+    "phase2_enforce_high_risk": {
+      "enforcementMode": "enforce",
+      "conditionalAccessScope": "High-assurance portals (EPCS, bulk cohort export)",
+      "fallback": "Disable Conditional Access policy to revert immediately to existing MFA."
+    }
+  }
+}

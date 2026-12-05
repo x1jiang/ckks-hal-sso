@@ -14,7 +14,45 @@ char* ckks_hal_auth_eval(const char* user_id,
                          const char* circuit_mode,
                          const char* tamper_mode,
                          double threshold);
+char* ckks_hal_client_enroll_wire(const char* user_id,
+                                  const char* dataset_id_enroll,
+                                  const double* vec,
+                                  int len);
+char* ckks_hal_cloud_store_enrolled(const char* user_id,
+                                    const char* ct_base_b64,
+                                    const char* tag_base_b64);
+char* ckks_hal_client_prepare_probe_wire(const char* user_id,
+                                         const char* dataset_id_session,
+                                         const double* probe_vec,
+                                         int len);
+char* ckks_hal_cloud_eval_wire(const char* user_id,
+                               const char* circuit_mode,
+                               const char* tamper_mode,
+                               const char* ct_now_b64,
+                               const char* tag_now_b64);
+char* ckks_hal_client_verify_decrypt_wire(const char* user_id,
+                                          const char* dataset_id_session,
+                                          const char* circuit_mode,
+                                          double threshold,
+                                          const char* ct_out_b64,
+                                          const char* tag_out_b64);
 void ckks_hal_free_str(char* ptr);
+}
+
+static std::string extract_json_str(const std::string& json, const std::string& key) {
+    std::string needle = "\"" + key + "\":\"";
+    auto pos = json.find(needle);
+    if (pos == std::string::npos) {
+        std::cerr << "[FAIL] Missing JSON key `" << key << "`\n";
+        std::exit(1);
+    }
+    pos += needle.size();
+    auto end = json.find('"', pos);
+    if (end == std::string::npos) {
+        std::cerr << "[FAIL] Unterminated JSON string for `" << key << "`\n";
+        std::exit(1);
+    }
+    return json.substr(pos, end - pos);
 }
 
 static std::string take(char* p) {
@@ -137,6 +175,59 @@ int main() {
     expect_contains(flip_c2_res, "\"hal_verified\":false", "bitflip_c2_reject");
     expect_contains(flip_c2_res, "\"decrypt_invoked\":false", "bitflip_c2_no_decrypt");
 
-    std::cout << "ALL 11 C++ OPENFHE-CKKS + HARDENED HAL SECURITY TESTS PASSED!\n";
+    std::cout << "=== 12. Wire-Split Client-Cloud Honest Auth (SquaredDiff + DotProduct) ===\n";
+    auto w_enroll = take(ckks_hal_client_enroll_wire("bob_wire", "D_ENROLL_BOB_WIRE", enrolled.data(), static_cast<int>(enrolled.size())));
+    expect_contains(w_enroll, "\"ok\":true", "wire_enroll");
+    std::string ct_base_b64 = extract_json_str(w_enroll, "ct_base_b64");
+    std::string tag_base_b64 = extract_json_str(w_enroll, "tag_base_b64");
+
+    auto w_store = take(ckks_hal_cloud_store_enrolled("bob_wire", ct_base_b64.c_str(), tag_base_b64.c_str()));
+    std::cout << "Cloud store: " << w_store << "\n";
+    expect_contains(w_store, "\"ok\":true", "wire_cloud_store");
+    expect_contains(w_store, "\"cloud_holds_secret_keys\":false", "wire_zero_keys");
+
+    auto w_probe = take(ckks_hal_client_prepare_probe_wire("bob_wire", "D_WIRE_SESSION_001", probe_match.data(), static_cast<int>(probe_match.size())));
+    expect_contains(w_probe, "\"ok\":true", "wire_probe");
+    std::string ct_now_b64 = extract_json_str(w_probe, "ct_now_b64");
+    std::string tag_now_b64 = extract_json_str(w_probe, "tag_now_b64");
+
+    auto w_eval = take(ckks_hal_cloud_eval_wire("bob_wire", "squared_diff", "none", ct_now_b64.c_str(), tag_now_b64.c_str()));
+    expect_contains(w_eval, "\"ok\":true", "wire_cloud_eval");
+    expect_contains(w_eval, "\"cloud_holds_secret_keys\":false", "wire_eval_zero_keys");
+    std::string ct_out_b64 = extract_json_str(w_eval, "ct_out_b64");
+    std::string tag_out_b64 = extract_json_str(w_eval, "tag_out_b64");
+
+    auto w_ver = take(ckks_hal_client_verify_decrypt_wire("bob_wire", "D_WIRE_SESSION_001", "squared_diff", 0.15, ct_out_b64.c_str(), tag_out_b64.c_str()));
+    std::cout << "Client verify/decrypt (squared_diff): " << w_ver << "\n";
+    expect_contains(w_ver, "\"hal_verified\":true", "wire_ver_ok");
+    expect_contains(w_ver, "\"hal_total_checks\":294912", "wire_ver_294912");
+    expect_contains(w_ver, "\"decrypt_invoked\":true", "wire_dec_ok");
+    expect_contains(w_ver, "\"auth_granted\":true", "wire_grant_ok");
+
+    auto w_eval_dp = take(ckks_hal_cloud_eval_wire("bob_wire", "dot_product", "none", ct_now_b64.c_str(), tag_now_b64.c_str()));
+    expect_contains(w_eval_dp, "\"ok\":true", "wire_eval_dp");
+    auto w_ver_dp = take(ckks_hal_client_verify_decrypt_wire(
+        "bob_wire", "D_WIRE_SESSION_001", "dot_product", 0.85,
+        extract_json_str(w_eval_dp, "ct_out_b64").c_str(),
+        extract_json_str(w_eval_dp, "tag_out_b64").c_str()));
+    std::cout << "Client verify/decrypt (dot_product): " << w_ver_dp << "\n";
+    expect_contains(w_ver_dp, "\"hal_verified\":true", "wire_dp_ok");
+    expect_contains(w_ver_dp, "\"auth_granted\":true", "wire_dp_grant");
+
+    std::cout << "\n=== 13. Wire-Split Tamper Matrix (c0, c1, c2, forge_score_zero, tamper_tag, replay_session) ===\n";
+    for (const char* mode : {"bitflip_c0", "bitflip_c1", "bitflip_c2", "forge_score_zero", "tamper_tag", "replay_session"}) {
+        auto ev = take(ckks_hal_cloud_eval_wire("bob_wire", "squared_diff", mode, ct_now_b64.c_str(), tag_now_b64.c_str()));
+        expect_contains(ev, "\"ok\":true", mode);
+        auto vr = take(ckks_hal_client_verify_decrypt_wire(
+            "bob_wire", "D_WIRE_SESSION_001", "squared_diff", 0.15,
+            extract_json_str(ev, "ct_out_b64").c_str(),
+            extract_json_str(ev, "tag_out_b64").c_str()));
+        std::cout << "Wire tamper [" << mode << "] -> " << vr << "\n";
+        expect_contains(vr, "\"hal_verified\":false", mode);
+        expect_contains(vr, "\"decrypt_invoked\":false", mode);
+        expect_contains(vr, "\"auth_granted\":false", mode);
+    }
+
+    std::cout << "\nALL 13 C++ OPENFHE-CKKS + HARDENED HAL + WIRE-SPLIT SECURITY TESTS PASSED!\n";
     return 0;
 }

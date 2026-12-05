@@ -1,0 +1,23 @@
+{
+  "alias": "ckks-hal-sso",
+  "displayName": "CKKS-HAL-SSO (Post-Quantum Zero-Trust)",
+  "providerId": "oidc",
+  "enabled": true,
+  "trustEmail": false,
+  "storeToken": false,
+  "firstBrokerLoginFlowAlias": "first broker login",
+  "config": {
+    "clientId": "keycloak-broker",
+    "authorizationUrl": "https://ckkssso.cloud.run/oauth2/authorize",
+    "tokenUrl": "https://ckkssso.cloud.run/oauth2/token",
+    "userInfoUrl": "https://ckkssso.cloud.run/oauth2/userinfo",
+    "jwksUrl": "https://ckkssso.cloud.run/oauth2/jwks.json",
+    "issuer": "https://ckkssso.cloud.run",
+    "useJwksUrl": "true",
+    "validateSignature": "true",
+    "pkceEnabled": "true",
+    "pkceMethod": "S256",
+    "defaultScope": "openid profile clinical_risk",
+    "syncMode": "IMPORT"
+  }
+}

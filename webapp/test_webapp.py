@@ -274,3 +274,286 @@ def test_overview_guide_and_head_and_hsts():
     assert client.head("/overview").status_code == 200
     assert client.get("/eli5").status_code == 200
     assert client.head("/eli5").status_code == 200
+
+
+def test_oidc_discovery_jwks_pkce_dpop_and_userinfo():
+    import hashlib
+    import secrets
+    import time
+
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from sso_protocol import b64url_encode, ec_public_key_to_jwk, jwk_to_ec_public_key, sign_es256_jwt, verify_es256_jwt
+
+    # 1. Discovery + JWKS
+    disc = client.get("/.well-known/openid-configuration")
+    assert disc.status_code == 200
+    dj = disc.json()
+    assert dj["authorization_endpoint"].endswith("/oauth2/authorize")
+    assert dj["token_endpoint"].endswith("/oauth2/token")
+    assert dj["jwks_uri"].endswith("/oauth2/jwks.json")
+    assert "S256" in dj["code_challenge_methods_supported"]
+    assert "ES256" in dj["dpop_signing_alg_values_supported"]
+
+    jwks = client.get("/oauth2/jwks.json").json()
+    assert len(jwks["keys"]) == 1
+    idp_pub = jwk_to_ec_public_key(jwks["keys"][0])
+
+    # 2. Interactive GET /oauth2/authorize HTML page renders cleanly
+    r_html = client.get(
+        "/oauth2/authorize",
+        params={"client_id": "entra-eam-pilot", "redirect_uri": "http://127.0.0.1:8787/callback"},
+    )
+    assert r_html.status_code == 200
+    assert "Microsoft Entra ID External Authentication Method" in r_html.text
+
+    # 3. Programmatic POST /oauth2/authorize with PKCE S256
+    code_verifier = b64url_encode(secrets.token_bytes(32))
+    code_challenge = b64url_encode(hashlib.sha256(code_verifier.encode("ascii")).digest())
+    auth = client.post(
+        "/oauth2/authorize",
+        json={
+            "client_id": "redcap-enclave",
+            "redirect_uri": "http://127.0.0.1:8787/callback",
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+            "state": "st_xyz",
+            "nonce": "nonce_123",
+            "user_id": "dr.chen",
+            "probe_scenario": "normal_shift",
+            "enforcement_mode": "enforce",
+        },
+    )
+    assert auth.status_code == 200
+    aj = auth.json()
+    assert aj["ok"] is True
+    assert aj["hal_verified"] is True
+    assert aj["clinical_risk_cleared"] is True
+    code = aj["code"]
+
+    # 4. Wrong PKCE code_verifier is rejected fail-closed
+    bad_pkce = client.post(
+        "/oauth2/token",
+        json={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": "http://127.0.0.1:8787/callback",
+            "client_id": "redcap-enclave",
+            "code_verifier": "Z" * 48,
+        },
+    )
+    assert bad_pkce.status_code == 400
+
+    # 5. Valid PKCE + RFC 9449 DPoP proof exchanges code for signed id_token + DPoP access_token
+    dpop_priv = ec.generate_private_key(ec.SECP256R1())
+    dpop_jwk = ec_public_key_to_jwk(dpop_priv.public_key())
+    dpop_jwt = sign_es256_jwt(
+        {"alg": "ES256", "typ": "dpop+jwt", "jwk": dpop_jwk},
+        {"jti": secrets.token_hex(12), "htm": "POST", "htu": "http://testserver/oauth2/token", "iat": int(time.time())},
+        dpop_priv,
+    )
+    tok = client.post(
+        "/oauth2/token",
+        headers={"DPoP": dpop_jwt},
+        json={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": "http://127.0.0.1:8787/callback",
+            "client_id": "redcap-enclave",
+            "code_verifier": code_verifier,
+        },
+    )
+    assert tok.status_code == 200
+    tj = tok.json()
+    assert tj["token_type"] == "DPoP"
+    assert tj["ckks_hal_telemetry"]["dpop_bound"] is True
+
+    ok_sig, _, claims, msg = verify_es256_jwt(tj["id_token"], idp_pub)
+    assert ok_sig, msg
+    assert claims["nonce"] == "nonce_123"
+    assert claims["clinical_risk_cleared"] is True
+    assert claims["hal_verified"] is True
+    assert claims["hipaa_164_312_d"] == "verified"
+
+    # 6. Authorization code replay must fail
+    replay = client.post(
+        "/oauth2/token",
+        json={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": "http://127.0.0.1:8787/callback",
+            "client_id": "redcap-enclave",
+            "code_verifier": code_verifier,
+        },
+    )
+    assert replay.status_code == 400
+
+    # 7. UserInfo returns minimal-disclosure claims
+    ui = client.get("/oauth2/userinfo", headers={"Authorization": f"DPoP {tj['access_token']}"})
+    assert ui.status_code == 200
+    assert ui.json()["clinical_risk_cleared"] is True
+
+
+def test_oidc_shadow_mode_vs_enforce_and_hal_tamper_invariant():
+    import hashlib
+    import secrets
+
+    from sso_protocol import b64url_encode
+
+    code_verifier = b64url_encode(secrets.token_bytes(32))
+    code_challenge = b64url_encode(hashlib.sha256(code_verifier.encode("ascii")).digest())
+
+    # Enforce mode blocks stolen_account (403)
+    r_enf = client.post(
+        "/oauth2/authorize",
+        json={
+            "client_id": "entra-eam-pilot",
+            "redirect_uri": "http://127.0.0.1:8787/callback",
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+            "user_id": "dr.chen",
+            "probe_scenario": "stolen_account",
+            "enforcement_mode": "enforce",
+        },
+    )
+    assert r_enf.status_code == 403
+    assert r_enf.json()["ok"] is False
+
+    # Switch global config to shadow mode
+    cfg = client.post("/api/oidc/config", json={"enforcement_mode": "shadow"})
+    assert cfg.status_code == 200 and cfg.json()["enforcement_mode"] == "shadow"
+
+    try:
+        # Shadow mode allows honest-but-high-risk login while logging shadow_would_block=True
+        r_sh = client.post(
+            "/oauth2/authorize",
+            json={
+                "client_id": "entra-eam-pilot",
+                "redirect_uri": "http://127.0.0.1:8787/callback",
+                "code_challenge": code_challenge,
+                "code_challenge_method": "S256",
+                "user_id": "dr.chen",
+                "probe_scenario": "stolen_account",
+            },
+        )
+        assert r_sh.status_code == 200
+        shj = r_sh.json()
+        assert shj["ok"] is True
+        assert shj["enforcement_mode"] == "shadow"
+        assert shj["hal_verified"] is True
+        assert shj["clinical_risk_cleared"] is False
+        assert shj["shadow_would_block"] is True
+
+        # CRITICAL SECURITY INVARIANT: Even in shadow mode, tampered ciphertext (c1 flip) MUST abort before decrypt!
+        r_tamper = client.post(
+            "/oauth2/authorize",
+            json={
+                "client_id": "entra-eam-pilot",
+                "redirect_uri": "http://127.0.0.1:8787/callback",
+                "code_challenge": code_challenge,
+                "code_challenge_method": "S256",
+                "user_id": "dr.chen",
+                "probe_scenario": "normal_shift",
+                "tamper_mode": "bitflip_c1",
+            },
+        )
+        assert r_tamper.status_code == 403
+        tj = r_tamper.json()
+        assert tj["hal_verified"] is False
+        assert tj["decrypt_invoked"] is False
+
+        slog = client.get("/api/oidc/shadow-log").json()
+        assert slog["summary"]["total_evaluations"] >= 3
+        assert slog["summary"]["would_block_count"] >= 2
+        assert slog["summary"]["tamper_blocked_count"] >= 1
+    finally:
+        # Restore enforce mode for subsequent tests
+        client.post("/api/oidc/config", json={"enforcement_mode": "enforce"})
+
+
+def test_phase_b_wire_split_workstation_agent_and_zero_key_cloud():
+    import sys
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parent.parent
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+
+    from client_agent.agent import DEFAULT_NORMAL_BASELINE, DEFAULT_NORMAL_PROBE, DEFAULT_STOLEN_PROBE, WorkstationAgent
+    from app import orchestrator
+
+    # Workstation agent reuses the loaded library without wiping state; cloud endpoints touch ONLY cloud_only_store (zero keys)
+    agent = WorkstationAgent(engine=orchestrator.engine, init_engine=False)
+
+    enr = agent.enroll(
+        user_id="wire.clinician",
+        baseline_signals=DEFAULT_NORMAL_BASELINE,
+        cloud_client=client,
+    )
+    assert enr["ok"] is True
+    assert enr["workstation_holds_secret_keys"] is True
+    assert enr["cloud_holds_secret_keys"] is False
+    assert enr["wire_bytes"]["ct_base_bytes"] > 500_000
+    assert enr["wire_bytes"]["tag_base_bytes"] > 1_500_000
+
+    # Cloud status confirms zero secret keys
+    cst = client.get("/api/cloud/status").json()
+    assert cst["cloud_holds_secret_keys"] is False
+    assert "wire.clinician" in cst["enrolled_user_ids"]
+
+    # Honest wire-split OIDC login across /oauth2/uppresso/blind-eval + /api/cloud/eval + /oauth2/authorize + /oauth2/token
+    res = agent.run_wire_split_oidc_login(
+        user_id="wire.clinician",
+        rp_id="redcap.healthcenter.example",
+        client_id="redcap-enclave",
+        redirect_uri="http://127.0.0.1:8787/callback",
+        probe_signals=DEFAULT_NORMAL_PROBE,
+        cloud_client=client,
+        idp_client=client,
+        enforcement_mode="enforce",
+    )
+    assert res["wire_split"] is True
+    assert res["cloud_holds_secret_keys"] is False
+    assert res["idp_observed_plaintext_rp"] is False
+    assert res["uppresso"]["rp_opening_verified"] is True
+    assert res["workstation_verify"]["hal_verified"] is True
+    assert res["workstation_verify"]["hal_total_checks"] == 294912
+    assert res["workstation_verify"]["decrypt_invoked"] is True
+    assert res["workstation_verify"]["auth_granted"] is True
+    assert res["oidc_token_issued"] is True
+    assert res["id_token_jwks_verified"] is True
+    assert res["wire_bytes"]["upload_total_bytes"] > 2_000_000
+    assert res["wire_bytes"]["download_total_bytes"] > 5_000_000
+
+    # Active wire-split tamper attacks over HTTP (c0, c1, c2, forge_score_zero) MUST abort before decrypt
+    for mode in ("bitflip_c0", "bitflip_c1", "bitflip_c2", "forge_score_zero"):
+        t_res = agent.run_wire_split_oidc_login(
+            user_id="wire.clinician",
+            rp_id="redcap.healthcenter.example",
+            client_id="redcap-enclave",
+            redirect_uri="http://127.0.0.1:8787/callback",
+            probe_signals=DEFAULT_NORMAL_PROBE,
+            cloud_client=client,
+            idp_client=client,
+            tamper_mode=mode,
+            enforcement_mode="enforce",
+        )
+        assert t_res["workstation_verify"]["hal_verified"] is False
+        assert t_res["workstation_verify"]["decrypt_invoked"] is False
+        assert t_res["oidc_token_issued"] is False
+
+    # High-risk stolen probe in shadow mode logs shadow_would_block=True while issuing shadow token
+    sh_res = agent.run_wire_split_oidc_login(
+        user_id="wire.clinician",
+        rp_id="redcap.healthcenter.example",
+        client_id="redcap-enclave",
+        redirect_uri="http://127.0.0.1:8787/callback",
+        probe_signals=DEFAULT_STOLEN_PROBE,
+        cloud_client=client,
+        idp_client=client,
+        enforcement_mode="shadow",
+    )
+    assert sh_res["workstation_verify"]["hal_verified"] is True
+    assert sh_res["workstation_verify"]["auth_granted"] is False
+    assert sh_res["oidc_token_issued"] is True
+    assert sh_res["id_token_claims"]["shadow_would_block"] is True
+    assert sh_res["id_token_claims"]["clinical_risk_cleared"] is False

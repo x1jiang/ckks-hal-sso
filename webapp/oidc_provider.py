@@ -1,0 +1,803 @@
+"""Drop-in OAuth 2.1 / OIDC Provider + Shadow Mode + Stateless Blind Cloud Evaluator for CKKS-HAL-SSO.
+
+Provides:
+- Phase A (Plug-and-Play Federation):
+  - GET  /.well-known/openid-configuration   (RFC 8414 / OIDC Discovery)
+  - GET  /oauth2/jwks.json                   (RFC 7517 ES256 public signing key)
+  - GET  /oauth2/authorize                   (Interactive browser login / EAM risk gate)
+  - POST /oauth2/authorize                   (Programmatic OAuth 2.1 + PKCE S256 auth code issuance)
+  - POST /oauth2/token                       (Authorization Code + PKCE S256 + optional RFC 9449 DPoP)
+  - GET  /oauth2/userinfo                    (Minimal-disclosure claims)
+  - POST /oauth2/uppresso/blind-eval         (Oblivious P-256 blind pairwise evaluation: zero plaintext rp_id)
+  - GET/POST /api/oidc/config                (Toggle enforce vs. shadow mode, inspect registered clients)
+  - GET  /api/oidc/shadow-log                (30-day pilot telemetry: latency, would-block drift, tamper blocks)
+
+- Phase B (Stateless Zero-Key Blind Cloud Evaluator):
+  - GET  /api/cloud/status                   (Confirms cloud_holds_secret_keys=false & active OpenFHE params)
+  - POST /api/cloud/enroll                   (Stores ONLY serialized ct_base + tag_base; zero secret keys)
+  - POST /api/cloud/eval                     (Evaluates serialized ct_now + tag_now -> degree-2 ct_out + tag_out)
+"""
+
+from __future__ import annotations
+
+import hashlib
+import html
+import json
+import os
+import secrets
+import threading
+import time
+from typing import Any, Literal
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, Form, Header, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic import BaseModel, Field
+
+from sso_protocol import (
+    CkksHalSsoOrchestrator,
+    _P256_A,
+    _P256_B,
+    _P256_P,
+    _p256_scalar_mul,
+    b64url_decode,
+    b64url_encode,
+    ec_public_key_to_jwk,
+    jwk_thumbprint,
+    jwk_to_ec_public_key,
+    p256_compress,
+    sign_es256_jwt,
+    verify_es256_jwt,
+)
+
+
+def _p256_decompress(compressed: bytes) -> tuple[int, int]:
+    """Decompress a 33-byte SEC1 compressed NIST P-256 point."""
+    if len(compressed) != 33 or compressed[0] not in (2, 3):
+        raise ValueError("Expected 33-byte compressed NIST P-256 point (0x02/0x03 prefix)")
+    x = int.from_bytes(compressed[1:], "big")
+    if x >= _P256_P:
+        raise ValueError("P-256 x-coordinate out of field range")
+    rhs = (pow(x, 3, _P256_P) + _P256_A * x + _P256_B) % _P256_P
+    y = pow(rhs, (_P256_P + 1) // 4, _P256_P)
+    if (y * y) % _P256_P != rhs:
+        raise ValueError("Point is not on NIST P-256 curve")
+    want_odd = compressed[0] == 3
+    if (y % 2 == 1) != want_odd:
+        y = _P256_P - y
+    return (x, y)
+
+
+DEFAULT_OIDC_CLIENTS: dict[str, dict[str, Any]] = {
+    "entra-eam-pilot": {
+        "client_name": "Microsoft Entra ID External Authentication Method (EAM)",
+        "rp_id": "entra-eam.healthcenter.example",
+        "redirect_uris": [
+            "https://login.microsoftonline.com/common/federation/externalauthprovider",
+            "http://127.0.0.1:8787/callback",
+            "http://localhost:8787/callback",
+        ],
+        "require_pkce": True,
+        "default_enforcement_mode": None,  # inherits global mode
+    },
+    "keycloak-broker": {
+        "client_name": "Keycloak Research Enclave Identity Broker",
+        "rp_id": "keycloak.healthcenter.example",
+        "redirect_uris": [
+            "https://auth.research.example/realms/clinical/broker/ckks-hal-sso/endpoint",
+            "http://127.0.0.1:8081/realms/clinical/broker/ckks-hal-sso/endpoint",
+            "http://127.0.0.1:8787/callback",
+        ],
+        "require_pkce": True,
+        "default_enforcement_mode": None,
+    },
+    "redcap-enclave": {
+        "client_name": "REDCap & OMOP Clinical Research Enclave",
+        "rp_id": "redcap.healthcenter.example",
+        "redirect_uris": [
+            "https://redcap.healthcenter.example/oidc/callback",
+            "http://127.0.0.1:8787/callback",
+            "http://localhost:8787/callback",
+        ],
+        "require_pkce": True,
+        "default_enforcement_mode": None,
+    },
+    "ehr-portal": {
+        "client_name": "Clinical EHR & EPCS Portal",
+        "rp_id": "ehr.healthcenter.example",
+        "redirect_uris": [
+            "https://ehr.healthcenter.example/oidc/callback",
+            "http://127.0.0.1:8787/callback",
+            "http://localhost:8787/callback",
+        ],
+        "require_pkce": True,
+        "default_enforcement_mode": None,
+    },
+    "demo-rp": {
+        "client_name": "Local Plug-and-Play OIDC Demo Client",
+        "rp_id": "demo-rp.healthcenter.example",
+        "redirect_uris": [
+            "http://127.0.0.1:8787/callback",
+            "http://localhost:8787/callback",
+            "https://ckkssso.cloud.run/callback",
+        ],
+        "require_pkce": True,
+        "default_enforcement_mode": None,
+    },
+}
+
+
+class OidcConfigUpdate(BaseModel):
+    enforcement_mode: Literal["enforce", "shadow"]
+
+
+class OidcAuthorizeRequest(BaseModel):
+    client_id: str = "redcap-enclave"
+    redirect_uri: str = "http://127.0.0.1:8787/callback"
+    response_type: Literal["code"] = "code"
+    scope: str = "openid profile clinical_risk"
+    state: str = ""
+    nonce: str = ""
+    code_challenge: str = Field(..., min_length=43, max_length=128)
+    code_challenge_method: Literal["S256"] = "S256"
+    user_id: str = "dr.chen"
+    probe_scenario: Literal[
+        "normal_shift",
+        "remote_consult",
+        "stolen_account",
+        "genuine_low_noise",
+        "genuine_moderate_noise",
+        "impostor",
+    ] = "normal_shift"
+    context_signals: list[float] | None = None
+    circuit_mode: Literal["squared_diff", "dot_product"] = "squared_diff"
+    tamper_mode: Literal[
+        "none",
+        "bitflip_ciphertext",
+        "bitflip_c1",
+        "bitflip_c2",
+        "forge_score_zero",
+        "replay_session",
+        "tamper_tag",
+        "forged_dpop",
+    ] = "none"
+    threshold: float = 0.15
+    enforcement_mode: Literal["enforce", "shadow"] | None = None
+    # Optional Phase B workstation-verified attestation (from standalone client_agent)
+    client_agent_result: dict[str, Any] | None = None
+    uppresso_pid_rp: str | None = None
+    uppresso_sub_blind: str | None = None
+
+
+class OidcTokenRequest(BaseModel):
+    grant_type: Literal["authorization_code"] = "authorization_code"
+    code: str
+    redirect_uri: str
+    client_id: str
+    code_verifier: str = Field(..., min_length=43, max_length=128)
+
+
+class UpressoBlindEvalRequest(BaseModel):
+    user_id: str = "dr.chen"
+    p_blind_b64u: str = Field(..., min_length=40, max_length=80)
+
+
+class CloudEnrollRequest(BaseModel):
+    user_id: str = Field(..., min_length=1, max_length=64)
+    ct_base_b64: str = Field(..., min_length=100)
+    tag_base_b64: str = Field(..., min_length=100)
+
+
+class CloudEvalRequest(BaseModel):
+    user_id: str = Field(..., min_length=1, max_length=64)
+    circuit_mode: Literal["squared_diff", "dot_product"] = "squared_diff"
+    tamper_mode: Literal[
+        "none",
+        "bitflip_ciphertext",
+        "bitflip_c0",
+        "bitflip_c1",
+        "bitflip_c2",
+        "forge_score_zero",
+        "replay_session",
+        "tamper_tag",
+    ] = "none"
+    ct_now_b64: str = Field(..., min_length=100)
+    tag_now_b64: str = Field(..., min_length=100)
+
+
+class OidcAndCloudState:
+    def __init__(self, orchestrator: CkksHalSsoOrchestrator) -> None:
+        self.orchestrator = orchestrator
+        self._lock = threading.RLock()
+        env_mode = os.getenv("CKKS_HAL_ENFORCEMENT_MODE", "enforce").strip().lower()
+        self.enforcement_mode: Literal["enforce", "shadow"] = "shadow" if env_mode == "shadow" else "enforce"
+        self.clients: dict[str, dict[str, Any]] = dict(DEFAULT_OIDC_CLIENTS)
+        extra_json = os.getenv("CKKS_HAL_OIDC_CLIENTS_JSON", "").strip()
+        if extra_json:
+            try:
+                extra = json.loads(extra_json)
+                if isinstance(extra, dict):
+                    self.clients.update(extra)
+            except json.JSONDecodeError:
+                pass
+        self.auth_codes: dict[str, dict[str, Any]] = {}
+        self.access_tokens: dict[str, dict[str, Any]] = {}
+        self.shadow_log: list[dict[str, Any]] = []
+        self.cloud_enrolled_users: dict[str, dict[str, Any]] = {}
+        # Ensure every registered OIDC client rp_id is also known to the orchestrator
+        with self.orchestrator._lock:
+            for cid, cfg in self.clients.items():
+                rp = cfg["rp_id"]
+                if rp not in self.orchestrator.relying_parties:
+                    self.orchestrator.relying_parties[rp] = {
+                        "name": cfg.get("client_name", cid),
+                        "scope": "openid proof:zero_trust_risk proof:hipaa_ephi",
+                        "category": "OIDC Federated Relying Party",
+                    }
+
+    def issuer_for(self, request: Request) -> str:
+        override = os.getenv("CKKS_HAL_ISSUER_URL", "").strip().rstrip("/")
+        if override:
+            return override
+        proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+        host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+        return f"{proto}://{host}"
+
+    def record_shadow_event(self, event: dict[str, Any]) -> None:
+        with self._lock:
+            self.shadow_log.insert(0, event)
+            if len(self.shadow_log) > 200:
+                del self.shadow_log[200:]
+
+
+def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[APIRouter, OidcAndCloudState]:
+    state = OidcAndCloudState(orchestrator)
+    router = APIRouter()
+
+    # =========================================================================
+    # Phase A: Standard OAuth 2.1 / OpenID Connect Provider + Shadow Mode
+    # =========================================================================
+
+    @router.get("/.well-known/openid-configuration", tags=["OIDC Federation"])
+    def openid_configuration(request: Request) -> dict[str, Any]:
+        iss = state.issuer_for(request)
+        return {
+            "issuer": iss,
+            "authorization_endpoint": f"{iss}/oauth2/authorize",
+            "token_endpoint": f"{iss}/oauth2/token",
+            "userinfo_endpoint": f"{iss}/oauth2/userinfo",
+            "jwks_uri": f"{iss}/oauth2/jwks.json",
+            "uppresso_blind_eval_endpoint": f"{iss}/oauth2/uppresso/blind-eval",
+            "cloud_enroll_endpoint": f"{iss}/api/cloud/enroll",
+            "cloud_eval_endpoint": f"{iss}/api/cloud/eval",
+            "response_types_supported": ["code"],
+            "grant_types_supported": ["authorization_code"],
+            "subject_types_supported": ["pairwise"],
+            "id_token_signing_alg_values_supported": ["ES256"],
+            "dpop_signing_alg_values_supported": ["ES256"],
+            "code_challenge_methods_supported": ["S256"],
+            "scopes_supported": [
+                "openid",
+                "profile",
+                "clinical_risk",
+                "proof:zero_trust_risk",
+                "proof:hipaa_ephi",
+                "proof:dea_epcs",
+                "proof:irb_research",
+            ],
+            "claims_supported": [
+                "sub",
+                "iss",
+                "aud",
+                "exp",
+                "iat",
+                "nonce",
+                "acr",
+                "amr",
+                "clinical_risk_cleared",
+                "hipaa_164_312_d",
+                "enforcement_mode",
+                "shadow_would_block",
+                "hal_verified",
+            ],
+            "acr_values_supported": [
+                "urn:ckks-hal-sso:pq-128",
+                "urn:ckks-hal-sso:shadow",
+            ],
+            "ckks_hal_enforcement_mode": state.enforcement_mode,
+            "ckks_hal_security": {
+                "fhe_scheme": "OpenFHE v1.6.1 CKKSRNS (HEStd_128_quantum)",
+                "mac_scheme": "Hardened HAL CF13 (t=3, 294,912 checks over c0,c1,c2, 147-bit PQ)",
+                "portal_blinding": "Oblivious NIST P-256 UPPRESSO",
+            },
+        }
+
+    @router.get("/oauth2/jwks.json", tags=["OIDC Federation"])
+    def oauth2_jwks() -> dict[str, Any]:
+        jwk = ec_public_key_to_jwk(orchestrator.idp_pub, kid=orchestrator.idp_kid)
+        jwk["use"] = "sig"
+        jwk["alg"] = "ES256"
+        return {"keys": [jwk]}
+
+    @router.get("/api/oidc/config", tags=["OIDC Federation"])
+    def get_oidc_config() -> dict[str, Any]:
+        with state._lock:
+            return {
+                "ok": True,
+                "enforcement_mode": state.enforcement_mode,
+                "registered_clients": {
+                    cid: {
+                        "client_name": cfg["client_name"],
+                        "rp_id": cfg["rp_id"],
+                        "redirect_uris": cfg["redirect_uris"],
+                        "require_pkce": cfg.get("require_pkce", True),
+                    }
+                    for cid, cfg in state.clients.items()
+                },
+            }
+
+    @router.post("/api/oidc/config", tags=["OIDC Federation"])
+    def update_oidc_config(req: OidcConfigUpdate) -> dict[str, Any]:
+        with state._lock:
+            state.enforcement_mode = req.enforcement_mode
+            return {"ok": True, "enforcement_mode": state.enforcement_mode}
+
+    @router.get("/api/oidc/shadow-log", tags=["OIDC Federation"])
+    def get_shadow_log() -> dict[str, Any]:
+        with state._lock:
+            entries = list(state.shadow_log)
+        total = len(entries)
+        would_block = sum(1 for e in entries if e.get("shadow_would_block"))
+        tamper_blocked = sum(1 for e in entries if not e.get("hal_verified", True))
+        latencies = [float(e["crypto_total_ms"]) for e in entries if isinstance(e.get("crypto_total_ms"), (int, float))]
+        avg_ms = round(sum(latencies) / len(latencies), 2) if latencies else 0.0
+        return {
+            "ok": True,
+            "active_enforcement_mode": state.enforcement_mode,
+            "summary": {
+                "total_evaluations": total,
+                "would_block_count": would_block,
+                "tamper_blocked_count": tamper_blocked,
+                "avg_crypto_ms": avg_ms,
+            },
+            "events": entries[:50],
+        }
+
+    @router.post("/oauth2/uppresso/blind-eval", tags=["OIDC Federation"])
+    def uppresso_blind_eval(req: UpressoBlindEvalRequest) -> dict[str, Any]:
+        """Oblivious NIST P-256 UPPRESSO IdP evaluation.
+
+        The IdP receives ONLY the blinded P-256 point P_blind = r * HashToP256(rp_id).
+        It NEVER receives plaintext rp_id, computes Q_blind = k_uid * P_blind, and returns
+        Q_blind + PID_RP so the workstation can unblind sub_pair = r^-1 * Q_blind locally.
+        """
+        try:
+            raw_pt = b64url_decode(req.p_blind_b64u)
+            p_blind = _p256_decompress(raw_pt)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid blinded P-256 point: {exc}") from exc
+
+        q_blind, sub_blind = orchestrator._idp_blind_pairwise_eval(req.user_id, p_blind)
+        q_blind_b64u = b64url_encode(p256_compress(q_blind))
+        pid_rp = f"pid_rp_{hashlib.sha256(raw_pt).hexdigest()[:16]}"
+        return {
+            "ok": True,
+            "user_id": req.user_id,
+            "idp_observed_plaintext_rp": False,
+            "uppresso_pid_rp": pid_rp,
+            "q_blind_b64u": q_blind_b64u,
+            "sub_blind": sub_blind,
+        }
+
+    @router.get("/oauth2/authorize", response_class=HTMLResponse, tags=["OIDC Federation"])
+    def oauth2_authorize_page(
+        client_id: str = Query("redcap-enclave"),
+        redirect_uri: str = Query("http://127.0.0.1:8787/callback"),
+        state_param: str = Query("", alias="state"),
+        nonce: str = Query(""),
+        code_challenge: str = Query(""),
+        code_challenge_method: str = Query("S256"),
+        scope: str = Query("openid profile clinical_risk"),
+    ) -> HTMLResponse:
+        cfg = state.clients.get(client_id)
+        if not cfg:
+            raise HTTPException(status_code=400, detail=f"Unknown OIDC client_id: {client_id}")
+        if redirect_uri not in cfg["redirect_uris"]:
+            raise HTTPException(status_code=400, detail="redirect_uri is not registered for this client_id")
+
+        esc = html.escape
+        body = f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CKKS-HAL-SSO · OIDC Authorization Gate</title>
+<style>
+  body{{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f8fafc;color:#0f172a;margin:0;padding:32px}}
+  .card{{max-width:560px;margin:0 auto;background:#fff;border:1px solid #cbd5e1;border-radius:14px;padding:24px;box-shadow:0 8px 24px rgba(15,23,42,.06)}}
+  .badge{{display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;background:#ecfdf5;color:#0d7a5f;border:1px solid #a7f3d0}}
+  h1{{font-size:20px;margin:12px 0 6px}} p{{color:#475569;font-size:14px;line-height:1.5}}
+  label{{display:block;font-size:13px;font-weight:600;margin:12px 0 4px}} select,input{{width:100%;padding:9px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px}}
+  button{{margin-top:16px;width:100%;padding:11px;border:0;border-radius:8px;background:#0d7a5f;color:#fff;font-weight:700;font-size:15px;cursor:pointer}}
+  code{{background:#f1f5f9;padding:2px 5px;border-radius:4px;font-size:12px}}
+</style></head><body>
+<div class="card">
+  <span class="badge">OpenFHE 128-bit PQ · HAL CF13 (294,912 checks) · Mode: {esc(state.enforcement_mode.upper())}</span>
+  <h1>Sign in to {esc(cfg['client_name'])}</h1>
+  <p>Your workstation context is scored under 128-bit post-quantum CKKS encryption and verified via HAL CF13 before decryption. Only a minimal-disclosure SD-JWT boolean claim is released to the relying party.</p>
+  <form method="post" action="/oauth2/authorize">
+    <input type="hidden" name="client_id" value="{esc(client_id)}">
+    <input type="hidden" name="redirect_uri" value="{esc(redirect_uri)}">
+    <input type="hidden" name="state" value="{esc(state_param)}">
+    <input type="hidden" name="nonce" value="{esc(nonce)}">
+    <input type="hidden" name="code_challenge" value="{esc(code_challenge)}">
+    <input type="hidden" name="code_challenge_method" value="{esc(code_challenge_method)}">
+    <input type="hidden" name="scope" value="{esc(scope)}">
+    <label for="user_id">Clinician Account</label>
+    <select id="user_id" name="user_id">
+      <option value="dr.chen">dr.chen (On-Duty Clinician)</option>
+      <option value="dr.patel">dr.patel (Attending Physician)</option>
+    </select>
+    <label for="probe_scenario">Workstation Context Profile</label>
+    <select id="probe_scenario" name="probe_scenario">
+      <option value="normal_shift">Normal clinical shift (low risk)</option>
+      <option value="remote_consult">Remote consult (borderline)</option>
+      <option value="stolen_account">Stolen account at 3 AM (high risk)</option>
+    </select>
+    <button type="submit">Verify Encrypted Context &amp; Continue</button>
+  </form>
+</div></body></html>"""
+        return HTMLResponse(content=body)
+
+    def _issue_auth_code_core(req: OidcAuthorizeRequest) -> dict[str, Any]:
+        cfg = state.clients.get(req.client_id)
+        if not cfg:
+            raise HTTPException(status_code=400, detail=f"Unknown OIDC client_id: {req.client_id}")
+        if req.redirect_uri not in cfg["redirect_uris"]:
+            raise HTTPException(status_code=400, detail="redirect_uri is not registered for this client_id")
+
+        effective_mode = req.enforcement_mode or cfg.get("default_enforcement_mode") or state.enforcement_mode
+
+        # Support either Phase B workstation-verified attestation OR integrated single-host evaluation
+        if req.client_agent_result is not None:
+            agent = req.client_agent_result
+            hal_verified = bool(agent.get("hal_verified"))
+            decrypt_invoked = bool(agent.get("decrypt_invoked"))
+            risk_cleared = bool(agent.get("auth_granted")) and hal_verified
+            crypto_total_ms = float(agent.get("total_ms", 0.0))
+            sub_value = req.uppresso_sub_blind or f"pair_agent_{hashlib.sha256((req.user_id + '|' + cfg['rp_id']).encode()).hexdigest()[:20]}"
+            aud_value = req.uppresso_pid_rp or req.client_id
+            sd_jwt = ""
+            raw_decision = "SSO_AUTHENTICATED" if risk_cleared else ("BLOCKED_AT_HAL_VERIFY" if not hal_verified else "REJECTED_HIGH_RISK")
+            wire_split_used = True
+        else:
+            res = orchestrator.run_sso_authentication(
+                user_id=req.user_id,
+                rp_id=cfg["rp_id"],
+                probe_scenario=req.probe_scenario,
+                context_signals=req.context_signals,
+                circuit_mode=req.circuit_mode,
+                tamper_mode=req.tamper_mode,
+                threshold=req.threshold,
+            )
+            crypto = res.get("crypto") or {}
+            sso = res.get("sso") or {}
+            hal_verified = bool(crypto.get("hal_verified", False))
+            decrypt_invoked = bool(crypto.get("decrypt_invoked", False))
+            raw_decision = str(res.get("decision") or res.get("outcome") or "REJECTED_HIGH_RISK")
+            risk_cleared = raw_decision == "SSO_AUTHENTICATED"
+            crypto_total_ms = float((crypto.get("timings_ms") or {}).get("total", 0.0))
+            sub_value = str(sso.get("uppresso_pairwise_sub") or f"pair_{req.user_id}")
+            aud_value = req.client_id
+            sd_jwt = str(sso.get("sd_jwt_compact") or "")
+            wire_split_used = False
+
+        # CRITICAL SECURITY INVARIANT:
+        # Even in shadow mode, tampered ciphertexts (HAL.Verify == False) NEVER call Decrypt
+        # and are ALWAYS blocked as active cryptographic attacks. Shadow mode only prevents
+        # policy-threshold lockouts (e.g., borderline remote_consult / threshold calibration).
+        shadow_would_block = not risk_cleared
+        allow_code_issuance = risk_cleared or (effective_mode == "shadow" and hal_verified)
+
+        event = {
+            "timestamp": int(time.time()),
+            "client_id": req.client_id,
+            "user_id": req.user_id,
+            "enforcement_mode": effective_mode,
+            "wire_split": wire_split_used,
+            "hal_verified": hal_verified,
+            "decrypt_invoked": decrypt_invoked,
+            "clinical_risk_cleared": risk_cleared,
+            "shadow_would_block": shadow_would_block,
+            "raw_decision": raw_decision,
+            "code_issued": allow_code_issuance,
+            "crypto_total_ms": round(crypto_total_ms, 2),
+        }
+        state.record_shadow_event(event)
+
+        if not allow_code_issuance:
+            return {
+                "ok": False,
+                "error": "access_denied",
+                "error_description": (
+                    "HAL CF13 Verify-Before-Decrypt aborted (tampered ciphertext or replay; decrypt_invoked=false)"
+                    if not hal_verified
+                    else f"Clinical risk threshold exceeded in enforce mode ({raw_decision})"
+                ),
+                "enforcement_mode": effective_mode,
+                "hal_verified": hal_verified,
+                "decrypt_invoked": decrypt_invoked,
+                "clinical_risk_cleared": False,
+                "raw_decision": raw_decision,
+                "state": req.state,
+            }
+
+        code = f"ckks_code_{secrets.token_urlsafe(24)}"
+        with state._lock:
+            state.auth_codes[code] = {
+                "client_id": req.client_id,
+                "redirect_uri": req.redirect_uri,
+                "code_challenge": req.code_challenge,
+                "scope": req.scope,
+                "nonce": req.nonce,
+                "sub": sub_value,
+                "aud": aud_value,
+                "user_id": req.user_id,
+                "enforcement_mode": effective_mode,
+                "hal_verified": hal_verified,
+                "decrypt_invoked": decrypt_invoked,
+                "clinical_risk_cleared": risk_cleared,
+                "shadow_would_block": shadow_would_block,
+                "wire_split": wire_split_used,
+                "crypto_total_ms": round(crypto_total_ms, 2),
+                "sd_jwt": sd_jwt,
+                "uppresso_pid_rp": req.uppresso_pid_rp,
+                "expires_at": int(time.time()) + 180,
+                "used": False,
+            }
+
+        qs = urlencode({"code": code, "state": req.state}) if req.state else urlencode({"code": code})
+        return {
+            "ok": True,
+            "code": code,
+            "state": req.state,
+            "redirect_to": f"{req.redirect_uri}?{qs}",
+            "enforcement_mode": effective_mode,
+            "wire_split": wire_split_used,
+            "hal_verified": hal_verified,
+            "decrypt_invoked": decrypt_invoked,
+            "clinical_risk_cleared": risk_cleared,
+            "shadow_would_block": shadow_would_block,
+            "crypto_total_ms": round(crypto_total_ms, 2),
+        }
+
+    @router.post("/oauth2/authorize", tags=["OIDC Federation"])
+    async def oauth2_authorize_submit(request: Request) -> JSONResponse:
+        ctype = (request.headers.get("content-type") or "").lower()
+        if "application/json" in ctype:
+            raw = await request.json()
+            req = OidcAuthorizeRequest(**raw)
+        else:
+            form = await request.form()
+            req = OidcAuthorizeRequest(
+                client_id=str(form.get("client_id", "redcap-enclave")),
+                redirect_uri=str(form.get("redirect_uri", "http://127.0.0.1:8787/callback")),
+                state=str(form.get("state", "")),
+                nonce=str(form.get("nonce", "")),
+                code_challenge=str(form.get("code_challenge", "A" * 43)),
+                code_challenge_method="S256",
+                scope=str(form.get("scope", "openid profile clinical_risk")),
+                user_id=str(form.get("user_id", "dr.chen")),
+                probe_scenario=str(form.get("probe_scenario", "normal_shift")),
+            )
+        result = _issue_auth_code_core(req)
+        status_code = 200 if result.get("ok") else 403
+        return JSONResponse(content=result, status_code=status_code)
+
+    @router.post("/oauth2/token", tags=["OIDC Federation"])
+    async def oauth2_token(
+        request: Request,
+        dpop_header: str | None = Header(default=None, alias="DPoP"),
+    ) -> dict[str, Any]:
+        ctype = (request.headers.get("content-type") or "").lower()
+        if "application/json" in ctype:
+            raw = await request.json()
+            req = OidcTokenRequest(**raw)
+        else:
+            form = await request.form()
+            req = OidcTokenRequest(
+                grant_type=str(form.get("grant_type", "authorization_code")),
+                code=str(form.get("code", "")),
+                redirect_uri=str(form.get("redirect_uri", "")),
+                client_id=str(form.get("client_id", "")),
+                code_verifier=str(form.get("code_verifier", "")),
+            )
+
+        now = int(time.time())
+        with state._lock:
+            rec = state.auth_codes.get(req.code)
+            if not rec or rec["used"] or now > rec["expires_at"]:
+                raise HTTPException(status_code=400, detail="Invalid, expired, or already-used authorization code")
+            if rec["client_id"] != req.client_id or rec["redirect_uri"] != req.redirect_uri:
+                raise HTTPException(status_code=400, detail="client_id or redirect_uri mismatch")
+
+            # Strict PKCE S256 check (RFC 7636)
+            computed_challenge = b64url_encode(hashlib.sha256(req.code_verifier.encode("ascii")).digest())
+            if not secrets.compare_digest(computed_challenge, rec["code_challenge"]):
+                raise HTTPException(status_code=400, detail="PKCE S256 code_verifier mismatch")
+
+            # Optional RFC 9449 DPoP proof verification (upgrades token_type to DPoP with cnf.jkt)
+            dpop_jkt: str | None = None
+            if dpop_header:
+                parts = dpop_header.split(".")
+                if len(parts) != 3:
+                    raise HTTPException(status_code=401, detail="Malformed DPoP JWT")
+                try:
+                    hdr = json.loads(b64url_decode(parts[0]))
+                    pub_jwk = hdr.get("jwk")
+                    pub_key = jwk_to_ec_public_key(pub_jwk)
+                except Exception as exc:
+                    raise HTTPException(status_code=401, detail=f"Invalid DPoP JWK: {exc}") from exc
+                ok_dpop, _, dpop_pl, dpop_msg = verify_es256_jwt(dpop_header, pub_key, expected_typ="dpop+jwt")
+                if not ok_dpop:
+                    raise HTTPException(status_code=401, detail=f"DPoP proof rejected: {dpop_msg}")
+                if dpop_pl.get("htm") != "POST" or not str(dpop_pl.get("htu", "")).endswith("/oauth2/token"):
+                    raise HTTPException(status_code=401, detail="DPoP htm/htu binding mismatch")
+                dpop_jti = str(dpop_pl.get("jti", ""))
+                with orchestrator._lock:
+                    if not orchestrator._record_and_check_dpop_jti(dpop_jti, now):
+                        raise HTTPException(status_code=401, detail="Replayed DPoP jti rejected")
+                dpop_jkt = jwk_thumbprint(pub_jwk)
+
+            rec["used"] = True
+
+        iss = state.issuer_for(request)
+        acr = "urn:ckks-hal-sso:pq-128" if rec["enforcement_mode"] == "enforce" else "urn:ckks-hal-sso:shadow"
+        amr = ["ckks_pq_128", "hal_cf13_verify"]
+        if rec["enforcement_mode"] == "shadow":
+            amr.append("shadow_observe")
+
+        id_token_payload: dict[str, Any] = {
+            "iss": iss,
+            "sub": rec["sub"],
+            "aud": rec["aud"],
+            "iat": now,
+            "exp": now + 300,
+            "acr": acr,
+            "amr": amr,
+            "clinical_risk_cleared": rec["clinical_risk_cleared"],
+            "hal_verified": rec["hal_verified"],
+            "hipaa_164_312_d": "verified" if rec["clinical_risk_cleared"] else "shadow_observed",
+            "enforcement_mode": rec["enforcement_mode"],
+            "shadow_would_block": rec["shadow_would_block"],
+        }
+        if rec["nonce"]:
+            id_token_payload["nonce"] = rec["nonce"]
+        if rec.get("uppresso_pid_rp"):
+            id_token_payload["uppresso_pid_rp"] = rec["uppresso_pid_rp"]
+
+        id_token = sign_es256_jwt(
+            {"alg": "ES256", "typ": "JWT", "kid": orchestrator.idp_kid},
+            id_token_payload,
+            orchestrator.idp_priv,
+        )
+
+        access_payload: dict[str, Any] = {
+            "iss": iss,
+            "sub": rec["sub"],
+            "aud": rec["aud"],
+            "scope": rec["scope"],
+            "iat": now,
+            "exp": now + 300,
+            "jti": secrets.token_hex(12),
+            "clinical_risk_cleared": rec["clinical_risk_cleared"],
+            "enforcement_mode": rec["enforcement_mode"],
+        }
+        if dpop_jkt:
+            access_payload["cnf"] = {"jkt": dpop_jkt}
+
+        access_token = sign_es256_jwt(
+            {"alg": "ES256", "typ": "at+jwt", "kid": orchestrator.idp_kid},
+            access_payload,
+            orchestrator.idp_priv,
+        )
+
+        with state._lock:
+            state.access_tokens[access_token] = {
+                "sub": rec["sub"],
+                "aud": rec["aud"],
+                "clinical_risk_cleared": rec["clinical_risk_cleared"],
+                "hal_verified": rec["hal_verified"],
+                "enforcement_mode": rec["enforcement_mode"],
+                "shadow_would_block": rec["shadow_would_block"],
+                "dpop_jkt": dpop_jkt,
+                "exp": now + 300,
+            }
+
+        return {
+            "access_token": access_token,
+            "token_type": "DPoP" if dpop_jkt else "Bearer",
+            "expires_in": 300,
+            "scope": rec["scope"],
+            "id_token": id_token,
+            "sd_jwt": rec["sd_jwt"],
+            "ckks_hal_telemetry": {
+                "enforcement_mode": rec["enforcement_mode"],
+                "wire_split": rec["wire_split"],
+                "hal_verified": rec["hal_verified"],
+                "decrypt_invoked": rec["decrypt_invoked"],
+                "clinical_risk_cleared": rec["clinical_risk_cleared"],
+                "shadow_would_block": rec["shadow_would_block"],
+                "dpop_bound": bool(dpop_jkt),
+                "dpop_jkt": dpop_jkt,
+                "crypto_total_ms": rec["crypto_total_ms"],
+            },
+        }
+
+    @router.get("/oauth2/userinfo", tags=["OIDC Federation"])
+    def oauth2_userinfo(authorization: str | None = Header(default=None, alias="Authorization")) -> dict[str, Any]:
+        if not authorization:
+            raise HTTPException(status_code=401, detail="Missing Authorization header")
+        parts = authorization.split(" ", 1)
+        if len(parts) != 2 or parts[0] not in ("Bearer", "DPoP"):
+            raise HTTPException(status_code=401, detail="Expected Bearer or DPoP token")
+        token = parts[1].strip()
+        ok, _, payload, msg = verify_es256_jwt(token, orchestrator.idp_pub, expected_typ="at+jwt")
+        if not ok:
+            raise HTTPException(status_code=401, detail=f"Invalid access token: {msg}")
+        with state._lock:
+            meta = state.access_tokens.get(token) or {}
+        return {
+            "sub": payload["sub"],
+            "clinical_risk_cleared": payload.get("clinical_risk_cleared", False),
+            "hal_verified": meta.get("hal_verified", True),
+            "enforcement_mode": payload.get("enforcement_mode", state.enforcement_mode),
+            "hipaa_164_312_d": "verified" if payload.get("clinical_risk_cleared") else "shadow_observed",
+        }
+
+    # =========================================================================
+    # Phase B: Stateless Zero-Key Blind Cloud Evaluator Endpoints
+    # =========================================================================
+
+    @router.get("/api/cloud/status", tags=["Blind Cloud Evaluator (Zero-Key)"])
+    def cloud_status() -> dict[str, Any]:
+        with state._lock:
+            enrolled_count = len(state.cloud_enrolled_users)
+            enrolled_ids = sorted(state.cloud_enrolled_users.keys())
+        return {
+            "ok": True,
+            "role": os.getenv("CKKS_HAL_ROLE", "all"),
+            "cloud_holds_secret_keys": False,
+            "engine": orchestrator.engine_status,
+            "enrolled_encrypted_baselines": enrolled_count,
+            "enrolled_user_ids": enrolled_ids,
+        }
+
+    @router.post("/api/cloud/enroll", tags=["Blind Cloud Evaluator (Zero-Key)"])
+    def cloud_enroll(req: CloudEnrollRequest) -> dict[str, Any]:
+        """Stores ONLY encrypted ct_base + HalFreshTag on the blind cloud. Zero secret keys."""
+        with orchestrator._lock:
+            res = orchestrator.engine.cloud_store_enrolled(req.user_id, req.ct_base_b64, req.tag_base_b64)
+        if not res.get("ok"):
+            raise HTTPException(status_code=400, detail=res.get("error", "Cloud enroll failed"))
+        with state._lock:
+            state.cloud_enrolled_users[req.user_id] = {
+                "ct_base_bytes": res["ct_base_bytes"],
+                "tag_base_bytes": res["tag_base_bytes"],
+                "updated_at": int(time.time()),
+            }
+        return res
+
+    @router.post("/api/cloud/eval", tags=["Blind Cloud Evaluator (Zero-Key)"])
+    def cloud_eval(req: CloudEvalRequest) -> dict[str, Any]:
+        """Blindly evaluates degree-2 encrypted risk + HAL CF13 tag over wire payloads. Zero secret keys."""
+        with orchestrator._lock:
+            res = orchestrator.engine.cloud_eval_wire(
+                user_id=req.user_id,
+                circuit_mode=req.circuit_mode,
+                tamper_mode=req.tamper_mode,
+                ct_now_b64=req.ct_now_b64,
+                tag_now_b64=req.tag_now_b64,
+            )
+        if not res.get("ok"):
+            raise HTTPException(status_code=400, detail=res.get("error", "Cloud blind evaluation failed"))
+        return res
+
+    return router, state

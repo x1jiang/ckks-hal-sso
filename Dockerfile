@@ -51,6 +51,7 @@ WORKDIR /app
 COPY --from=builder /opt/openfhe/lib /opt/openfhe/lib
 COPY --from=builder /src/engine/build/libckks_hal.so /app/engine/build/libckks_hal.so
 COPY webapp /app/webapp
+COPY client_agent /app/client_agent
 
 ENV LD_LIBRARY_PATH=/opt/openfhe/lib:/app/engine/build
 ENV PORT=8080
