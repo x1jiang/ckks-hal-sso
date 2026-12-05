@@ -28,6 +28,17 @@
 
 ---
 
+## Structured RLWE Resilience, CIRG Nov 2026 Assessment & Unstructured-LWE Agility
+
+Like NIST FIPS 203 (`ML-KEM`) and FIPS 204 (`ML-DSA`), ciphertext confidentiality in `CKKS-HAL-SSO` relies on **structured Ring-LWE** over $\mathbb{Z}_Q[X]/(X^N + 1)$. Following the November 30, 2026 release of Anthropic's four Lean-4-formalized quantum lattice papers ([`anthropics/formal-math/tree/main/lattices`](https://github.com/anthropics/formal-math/tree/main/lattices)) and the 21-cryptographer [CIRG Statement #1](https://cirg.org/statements/1/) assessment:
+
+- **Deployed `CKKSRNS` parameters remain safe today:** The new quasi-polynomial quantum algorithms target structured lattices only asymptotically with **galactic concrete cost** (`> 2^1000` quantum operations on deployed parameter sizes) and yield **zero classical speedup** and **zero quantum speedup against unstructured plain LWE**. Our depth-1 `UNIFORM_TERNARY` engine (`N = 16,384`, `log₂ Q = 110 ≤ 411`) maintains a 301-bit quantum modulus margin.
+- **Login integrity has zero lattice dependence:** Even if structured RLWE confidentiality were ever weakened, an attacker still cannot forge `Risk = 0.00` approvals—Hardened HAL `CF13` relies solely on finite-field polynomial identity testing (`147`-bit algebraic soundness) and 256-bit symmetric `AES-256-CTR` / `HMAC-SHA256` masking (`128`-bit PQ PRF).
+- **Unstructured plain-LWE crypto-agility path:** Because `CKKS-HAL-SSO` evaluates only a depth-1 sum of 8 quadratic terms, its confidentiality backend uniquely admits an **unstructured plain-LWE fallback** (encrypting each of the 8 signals as $c_i \in \mathbb{Z}_q^{n+1}$ and summing the eight outer products on the cloud into one degree-2 tensor $C_{\mathrm{out}} = \sum_{i=0}^{7} (c_i - b_i) \otimes (c_i - b_i) \in \mathbb{Z}_q^{(n+1)\times(n+1)}$ without relinearization, ~8–16 MB) while retaining exact degree-2 HAL `CF13` MAC verification over $\mathbb{Z}_q$—eliminating all ring/ideal-lattice structure if long-term risk ever warranted it.
+- **Outer federation migration (Dec 3, 2026 joint vendor statement):** Standard `ES256` DPoP/SD-JWT signatures and NIST `P-256` oblivious UPPRESSO remain queued for NIST FIPS 204 (`ML-DSA-65`), stateless hash-based FIPS 205 (`SLH-DSA`), and PQ-OPRF migration ahead of 2027/2030 PQC timelines.
+
+---
+
 ## Verified Benchmarks
 
 - **Local Post-Quantum (`n = 50`, Apple Silicon M-series):** `37.45 ± 1.61 ms` native C++ (`38.10 ± 1.64 ms` single-host API, `p95 = 39.48 ms`).
@@ -62,7 +73,7 @@ ckks_hal_sso/
 │   ├── keycloak-spi/              # Keycloak OIDC Identity Broker import config for research enclaves
 │   └── redcap-oidc/               # Generic OIDC / REDCap / JupyterHub 3-variable drop-in config
 ├── docker-compose.split.yml       # Two-container Zero-Trust split (zero-key cloud-eval + idp-broker)
-├── Dockerfile                     # Multi-stage Linux container (builds OpenFHE v1.6.1 + runs all 13 C++ tests)
+├── Dockerfile                     # Multi-stage Linux container (builds OpenFHE v1.6.1 + runs all 14 C++ tests)
 ├── TESTING_TUTORIAL.md            # Complete step-by-step testing & integration tutorial
 ├── PROTOCOL.md                    # Full technical protocol specification
 └── LICENSE                        # MIT + BSD-2-Clause third-party notice

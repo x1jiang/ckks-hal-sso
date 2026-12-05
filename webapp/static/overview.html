@@ -735,19 +735,19 @@
     <div class="lattice-grid">
       <div class="lattice-card">
         <h4>1. Practical Margin vs. Galactic Lattice Algorithms</h4>
-        <p>Anthropic's Nov 2026 Lean-4 quantum algorithms (<a href="https://cirg.org/statements/1/" target="_blank" rel="noopener noreferrer">CIRG assessment</a>) target structured lattices only asymptotically—with <strong>zero classical speedup</strong> and galactic quantum cost (&gt;2¹⁰⁰⁰ ops). Combined with dense <code>UNIFORM_TERNARY</code> secrets and depth-1 <code>log₂ Q = 110</code> bits (<strong>301 bits below</strong> the 411-bit quantum ceiling), we avoid both sparse-secret ML attacks (SALSA) and deep-modulus regimes.</p>
+        <p>Anthropic's Nov 30, 2026 Lean-4 quantum algorithms (<a href="https://cirg.org/statements/1/" target="_blank" rel="noopener noreferrer">CIRG Statement #1</a>; <a href="https://github.com/anthropics/formal-math/tree/main/lattices" target="_blank" rel="noopener noreferrer">formal-math/lattices</a>) target structured lattices only asymptotically—with <strong>zero classical speedup</strong>, <strong>zero quantum speedup against unstructured plain LWE</strong>, and galactic quantum cost (&gt;2¹⁰⁰⁰ ops). Combined with dense <code>UNIFORM_TERNARY</code> secrets and depth-1 <code>log₂ Q = 110</code> bits (<strong>301 bits below</strong> the 411-bit quantum ceiling), deployed <code>CKKSRNS</code> parameters remain unaffected today.</p>
       </div>
       <div class="lattice-card">
         <h4>2. Output Visibility &amp; IND-CPAᴰ (Separate from HAL)</h4>
         <p><code>HAL.Verify</code> protects the <strong>integrity</strong> of CKKS evaluation against a malicious cloud, but does not by itself stop <code>IND-CPAᴰ</code> key leakage if raw approximate decrypted values are shared—even on verified ciphertexts. Here, only the secret-key holder (the workstation) sees the decrypted score; the cloud gets zero feedback and portals see only a 1-bit boolean SD-JWT. Any deployment sharing approximate scores externally must add calibrated flooding noise before release.</p>
       </div>
       <div class="lattice-card">
-        <h4>3. Cryptographic Diversity (Non-Lattice Integrity)</h4>
-        <p>Preventing forged <code>Risk = 0.00</code> logins does <strong>not</strong> depend on lattice, RSA, or ECC hardness. Hardened HAL <code>CF13</code> (<code>t = 3</code>) gets its 147-bit algebraic forgery bound from finite-field polynomial identity testing and its 128-bit post-quantum PRF security from 256-bit <code>AES-256-CTR</code> / <code>HMAC-SHA256</code> across all 3 degree-2 polynomials <code>(c₀, c₁, c₂)</code>.</p>
+        <h4>3. Non-Lattice Integrity &amp; Plain-LWE Crypto-Agility</h4>
+        <p>Preventing forged <code>Risk = 0.00</code> logins does <strong>not</strong> depend on lattice, RSA, or ECC hardness: Hardened HAL <code>CF13</code> (<code>t = 3</code>) gets its 147-bit algebraic forgery bound from finite-field polynomial identity testing and its 128-bit PQ PRF from 256-bit <code>AES-256-CTR</code>/<code>HMAC-SHA256</code> across <code>(c₀, c₁, c₂)</code>. Moreover, because our circuit is only a depth-1 sum over 8 squares, confidentiality uniquely admits an <strong>unstructured plain-LWE tensor-sum fallback</strong> (<code>Σ (cᵢ−bᵢ)⊗(cᵢ−bᵢ)</code>, ~8–16 MB, no relinearization) with the same HAL <code>CF13</code> MAC if structured rings ever erode.</p>
       </div>
       <div class="lattice-card">
         <h4>4. Honest Production Scope (Outer ECC Migration)</h4>
-        <p>While the CKKS core and HAL MAC are post-quantum today, outer OAuth DPoP / SD-JWT signatures (<code>ES256</code>) and oblivious UPPRESSO blinding (<code>P-256</code>) still rely on elliptic-curve groups. Amid Dec 2026 RSA/ECC migration acceleration (2027 industry targets / 2030 NIST IR 8547), upgrading those outer primitives to <code>ML-DSA-65</code> (FIPS 204), hash-based <code>SLH-DSA</code> (FIPS 205), and a post-quantum OPRF is the top production priority.</p>
+        <p>While the CKKS core and HAL MAC are post-quantum today, outer OAuth DPoP / SD-JWT signatures (<code>ES256</code>) and oblivious UPPRESSO blinding (<code>P-256</code>) still rely on elliptic-curve groups. Following the Dec 3, 2026 joint vendor PQC transition statement (2027 industry targets / 2030 NIST IR 8547), upgrading those outer primitives to <code>ML-DSA-65</code> (FIPS 204), hash-based <code>SLH-DSA</code> (FIPS 205), and a post-quantum OPRF is the top production priority.</p>
       </div>
     </div>
   </section>
