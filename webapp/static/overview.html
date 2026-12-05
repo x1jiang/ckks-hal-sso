@@ -1,0 +1,883 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="day">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Simplified Explanation: Post-Quantum Encrypted Healthcare SSO (CKKS-HAL-SSO)</title>
+<script>
+  (function () {
+    try {
+      var saved = localStorage.getItem("ckks-theme");
+      if (saved === "night" || saved === "day") {
+        document.documentElement.setAttribute("data-theme", saved);
+      }
+    } catch (e) {}
+  })();
+</script>
+<style>
+  :root,
+  html[data-theme="day"]{
+    --bg:#f8faf9;
+    --card:#ffffff;
+    --ink:#0f172a;
+    --muted:#475569;
+    --brand:#0d7a5f;
+    --brand-soft:#ecfdf5;
+    --brand2:#1e3a5f;
+    --brand2-soft:#eff6ff;
+    --accent:#f8fafc;
+    --accent-ink:#1e293b;
+    --line:#dbe4e0;
+    --ok:#0d7a5f;
+    --bad:#c62828;
+    --bad-soft:#fef2f2;
+    --mono-bg:#0f172a;
+    --mono-ink:#a7f3d0;
+  }
+  html[data-theme="night"]{
+    --bg:#0b1012; --card:#131c20; --ink:#f1f5f9; --muted:#94a3b8;
+    --brand:#10b981; --brand-soft:rgba(16,185,129,.16); --brand2:#60a5fa; --brand2-soft:#0c2d48;
+    --accent:#162228; --accent-ink:#e2e8f0; --line:#24333a;
+    --ok:#10b981; --bad:#f43f5e; --bad-soft:#450a0a;
+    --mono-bg:#080d10; --mono-ink:#6ee7b7;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    background:var(--bg);
+    color:var(--ink);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    line-height:1.6;
+    padding:1.5rem 1rem 4rem;
+  }
+  main{max-width:880px;margin:0 auto}
+
+  .topbar{
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    gap:1rem;
+    flex-wrap:wrap;
+    margin-bottom:2rem;
+    padding-bottom:1rem;
+    border-bottom:1.5px solid var(--line);
+  }
+  .brand-mark{font-weight:700;letter-spacing:-.02em;font-size:1rem;color:var(--ink);text-decoration:none}
+  .top-actions{display:flex;gap:.55rem;flex-wrap:wrap;align-items:center}
+  .pill-link{
+    display:inline-flex;align-items:center;gap:.35rem;
+    text-decoration:none;font-weight:600;font-size:.88rem;
+    padding:.42rem .9rem;border-radius:999px;
+    border:1.5px solid var(--brand);color:var(--brand);background:transparent;
+    transition:background-color .15s,color .15s;
+  }
+  .pill-link:hover{background:var(--brand);color:#fff}
+  .pill-link.primary{background:var(--brand);color:#fff}
+  .pill-link.primary:hover{opacity:.92}
+  .theme-switch{display:inline-flex;background:var(--card);border:1.5px solid var(--line);border-radius:999px;padding:2px}
+  .theme-btn{border:none;background:transparent;color:var(--muted);font:inherit;font-size:.84rem;font-weight:600;padding:.3rem .7rem;border-radius:999px;cursor:pointer}
+  .theme-btn.active{background:var(--brand);color:#fff}
+
+  .kicker{
+    display:inline-block;
+    font-size:.78rem;
+    font-weight:700;
+    letter-spacing:.06em;
+    text-transform:uppercase;
+    color:var(--brand);
+    margin-bottom:.45rem;
+  }
+  h1{font-size:clamp(1.8rem,3.6vw,2.4rem);line-height:1.18;letter-spacing:-.025em;margin-bottom:.65rem}
+  .hook{font-size:1.08rem;color:var(--muted);margin-bottom:1.25rem;max-width:46em}
+  .context-box{
+    background:var(--brand2-soft);
+    border:1.5px solid var(--line);
+    border-left:4px solid var(--brand2);
+    border-radius:12px;
+    padding:1rem 1.25rem;
+    margin-bottom:1.85rem;
+    font-size:.93rem;
+    color:var(--ink);
+  }
+  .context-box strong{color:var(--brand2)}
+  .context-box a{color:var(--brand);font-weight:600;text-decoration:underline;text-underline-offset:2px}
+
+  .step{
+    background:var(--card);
+    border:1.5px solid var(--line);
+    border-radius:16px;
+    padding:1.55rem 1.7rem;
+    margin-bottom:1.5rem;
+    box-shadow:0 4px 18px rgba(15,23,42,.035);
+  }
+  .step-head{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;margin-bottom:.4rem}
+  .step-num{
+    display:inline-grid;place-items:center;
+    width:1.9rem;height:1.9rem;
+    background:var(--brand);color:#fff;font-weight:700;
+    border-radius:999px;font-size:.98rem;flex-shrink:0;
+  }
+  .step h2{font-size:1.32rem;letter-spacing:-.015em;line-height:1.25}
+  .caption{color:var(--ink);font-size:1.02rem;margin-top:.75rem}
+  .rigor{
+    margin-top:.75rem;
+    padding:.65rem .9rem;
+    border-radius:10px;
+    background:var(--bg);
+    border-left:3.5px solid var(--brand2);
+    font-size:.87rem;
+    color:var(--muted);
+  }
+  .rigor strong{color:var(--ink)}
+  .rigor code{
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    font-size:.83rem;
+    color:var(--brand2);
+  }
+
+  svg{width:100%;height:auto;display:block;margin:.9rem 0}
+  html[data-theme="night"] svg{background:#f8fafc;border-radius:12px;padding:6px}
+  svg text{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  svg .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+
+  .lattice-grid{
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:.85rem;
+    margin:.9rem 0 .85rem;
+  }
+  .lattice-card{
+    background:var(--bg);
+    border:1.5px solid var(--line);
+    border-radius:12px;
+    padding:.9rem 1rem;
+  }
+  .lattice-card h4{font-size:.96rem;color:var(--brand2);margin-bottom:.32rem}
+  .lattice-card p{font-size:.89rem;color:var(--muted);line-height:1.5}
+  .lattice-card code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.82rem;color:var(--brand)}
+  @media (max-width:640px){
+    .lattice-grid{grid-template-columns:1fr}
+  }
+
+  .recap{
+    background:var(--accent);
+    color:var(--accent-ink);
+    border:1.5px solid var(--line);
+    border-left:4px solid var(--brand);
+    border-radius:14px;
+    padding:1.45rem 1.65rem;
+    margin-bottom:1.5rem;
+  }
+  .recap h3{font-size:1.2rem;margin-bottom:.65rem;color:var(--ink)}
+  .recap ul{margin-left:1.25rem}
+  .recap li{margin-bottom:.42rem;font-size:.98rem}
+
+  .term{
+    border-bottom:1.5px dotted var(--brand);
+    font-weight:600;
+    cursor:help;
+    position:relative;
+    display:inline-block;
+  }
+  .term .tip{
+    display:none;
+    position:absolute;
+    bottom:130%;
+    left:50%;
+    transform:translateX(-50%);
+    background:var(--ink);
+    color:var(--bg);
+    font-size:.85rem;
+    font-weight:500;
+    line-height:1.45;
+    padding:.55rem .8rem;
+    border-radius:8px;
+    width:265px;
+    max-width:82vw;
+    z-index:20;
+    box-shadow:0 8px 20px rgba(0,0,0,.22);
+    pointer-events:none;
+  }
+  .term:hover .tip,.term:focus .tip{display:block}
+
+  .quiz{
+    background:var(--card);
+    border:1.5px solid var(--line);
+    border-radius:16px;
+    padding:1.5rem 1.7rem;
+    margin-bottom:1.5rem;
+  }
+  .quiz h3{font-size:1.25rem;margin-bottom:.9rem}
+  .q{margin-bottom:1.25rem}
+  .q:last-child{margin-bottom:0}
+  .q p{font-weight:600;margin-bottom:.45rem;font-size:.98rem}
+  .q .opts{display:flex;flex-direction:column;gap:.4rem}
+  .q button{
+    text-align:left;
+    background:var(--bg);
+    border:1.5px solid var(--line);
+    border-radius:10px;
+    padding:.55rem .9rem;
+    font-size:.94rem;
+    cursor:pointer;
+    color:var(--ink);
+    transition:border-color .15s,background-color .15s,color .15s;
+  }
+  .q button:hover{border-color:var(--brand2)}
+  .q button.ok{background:var(--ok);color:#fff;border-color:var(--ok)}
+  .q button.bad{background:var(--bad);color:#fff;border-color:var(--bad)}
+  .q .fb{margin-top:.4rem;font-size:.9rem;color:var(--muted);min-height:1.3em;font-weight:600}
+
+  .anim > svg > g{animation:slidein .55s ease both}
+  .anim > svg > g:nth-child(2){animation-delay:.07s}
+  .anim > svg > g:nth-child(3){animation-delay:.14s}
+  .anim > svg > g:nth-child(4){animation-delay:.21s}
+  .anim > svg > g:nth-child(5){animation-delay:.28s}
+  @keyframes slidein{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:none}}
+  @media print{
+    .topbar,.bottom-cta{display:none}
+    .anim > svg > g{animation:none!important;opacity:1!important;transform:none!important}
+  }
+  @media (prefers-reduced-motion: reduce){
+    .anim > svg > g{animation:none!important}
+  }
+
+  .glossary{
+    background:var(--card);
+    border:1.5px solid var(--line);
+    border-radius:16px;
+    padding:1.5rem 1.7rem;
+    margin-bottom:1.5rem;
+  }
+  .glossary h3{font-size:1.25rem;margin-bottom:.85rem}
+  .glossary dl{display:grid;grid-template-columns:minmax(150px,210px) 1fr;gap:.6rem 1.1rem}
+  .glossary dt{font-weight:700;color:var(--brand);font-size:.94rem}
+  .glossary dd{color:var(--muted);font-size:.93rem}
+
+  .bottom-cta{
+    text-align:center;
+    padding:1.4rem;
+    border-radius:14px;
+    background:var(--mono-bg);
+    color:#f0fdf4;
+  }
+  .bottom-cta p{margin-bottom:.85rem;color:#cbd5e1;font-size:.98rem}
+
+  @media (max-width:640px){
+    .step,.recap,.quiz,.glossary{padding:1.2rem}
+    .glossary dl{grid-template-columns:1fr;gap:.2rem}
+    .glossary dd{margin-bottom:.7rem}
+  }
+</style>
+</head>
+<body>
+<main>
+  <nav class="topbar" aria-label="Page navigation">
+    <a class="brand-mark" href="/">CKKS-HAL-SSO · Simplified Explanation</a>
+    <div class="top-actions">
+      <div class="theme-switch" role="group" aria-label="Day or night theme">
+        <button type="button" id="guide-day" class="theme-btn active" aria-pressed="true">Day</button>
+        <button type="button" id="guide-night" class="theme-btn" aria-pressed="false">Night</button>
+      </div>
+      <a class="pill-link" href="#concept-check">Concept Check</a>
+      <a class="pill-link primary" href="/">Open Interactive Simulator</a>
+    </div>
+  </nav>
+
+  <span class="kicker">Visual Overview · Applied Post-Quantum Cryptography</span>
+  <h1>How Verifiable Encrypted Clinical SSO Works</h1>
+  <p class="hook">
+    A visual, non-specialist walkthrough of <strong>CKKS-HAL-SSO</strong>: how an external cloud risk engine scores clinician logins over 128-bit post-quantum ciphertexts without seeing workstation telemetry, and how algebraic verification stops forged scores before decryption.
+  </p>
+
+  <aside class="context-box" aria-label="Cryptographic transition context">
+    <strong>Why this matters now (engineering over panic):</strong> In December 2026, the US NSA urged accelerated CNSA 2.0 post-quantum migration away from legacy RSA and elliptic-curve cryptography, echoed by an ONCD/NSA/CISA advisory and major technology providers (<a href="https://www.bbc.com/news/articles/cm9w9xrkqk5no" target="_blank" rel="noopener noreferrer">BBC News</a>; Cloudflare pulling its full PQC target forward from 2029 to 2027), alongside NIST IR 8547 (2030/2035) and UK NCSC (2031). Days earlier (Nov 30, 2026), Anthropic released Lean-4-formalized quantum algorithms targeting structured lattices—evaluated by the independent 21-member <a href="https://cirg.org/statements/1/" target="_blank" rel="noopener noreferrer">CIRG</a> as strictly <em>galactic</em> (asymptotic only, zero classical speedup, and no practical impact on deployed lattice standards). Because clinical and genomic records stay sensitive for decades, healthcare teams need concrete, testable post-quantum architectures today—not hype. This demonstration shows verifiable lattice-based risk scoring running on commodity cloud hardware in under 42 ms.
+  </aside>
+
+  <!-- STEP 1 -->
+  <section class="step" id="step-1">
+    <div class="step-head">
+      <span class="step-num">1</span>
+      <h2>Two Security Gaps in Outsourced Clinical SSO</h2>
+    </div>
+    <div class="anim">
+      <svg viewBox="0 0 840 284" role="img" aria-label="Comparison between standard cloud risk SSO and CKKS-HAL-SSO">
+        <!-- Left panel: Standard Cloud SSO -->
+        <g>
+          <rect x="14" y="14" width="388" height="256" rx="14" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.8" stroke-dasharray="6 4"/>
+          <text x="34" y="42" font-size="14.5" font-weight="700" fill="#991b1b">Conventional Cloud Risk SSO</text>
+
+          <rect x="34" y="64" width="102" height="86" rx="10" fill="#ffffff" stroke="#fca5a5"/>
+          <circle cx="85" cy="92" r="13" fill="#fee2e2" stroke="#c62828" stroke-width="1.6"/>
+          <path d="M67 124 C67 109 103 109 103 124" fill="#fee2e2" stroke="#c62828" stroke-width="1.6"/>
+          <text x="85" y="142" text-anchor="middle" font-size="11.5" font-weight="700" fill="#7f1d1d">Workstation</text>
+
+          <line x1="142" y1="107" x2="218" y2="107" stroke="#c62828" stroke-width="2.2" stroke-dasharray="5 4"/>
+          <polygon points="215,101 227,107 215,113" fill="#c62828"/>
+          <text x="180" y="96" text-anchor="middle" font-size="10.5" font-weight="700" fill="#991b1b">Plaintext</text>
+          <text x="180" y="124" text-anchor="middle" font-size="10" fill="#7f1d1d">telemetry</text>
+
+          <rect x="232" y="64" width="150" height="86" rx="10" fill="#ffffff" stroke="#c62828" stroke-width="1.6"/>
+          <text x="307" y="88" text-anchor="middle" font-size="13" font-weight="700" fill="#991b1b">Cloud IAM / UEBA</text>
+          <text x="307" y="109" text-anchor="middle" font-size="11" fill="#475569">Observes ward &amp; shift</text>
+          <text x="307" y="128" text-anchor="middle" font-size="11" font-weight="700" fill="#c62828">Can forge Risk = 0.00</text>
+
+          <rect x="34" y="172" width="348" height="78" rx="10" fill="#ffffff" stroke="#fecaca"/>
+          <text x="48" y="196" font-size="12" font-weight="700" fill="#991b1b">Exposure &amp; Integrity Risk</text>
+          <text x="48" y="216" font-size="11.5" fill="#475569">1. RSA/ECC federation faces NIST 2030/2035 deprecation.</text>
+          <text x="48" y="235" font-size="11.5" fill="#475569">2. Compromised cloud can silently approve stolen logins.</text>
+        </g>
+
+        <!-- Right panel: CKKS-HAL-SSO -->
+        <g>
+          <rect x="438" y="14" width="388" height="256" rx="14" fill="#ecfdf5" stroke="#0d7a5f" stroke-width="2"/>
+          <text x="458" y="42" font-size="14.5" font-weight="700" fill="#065f46">CKKS-HAL-SSO (Encrypted + Verifiable)</text>
+
+          <rect x="458" y="64" width="102" height="86" rx="10" fill="#ffffff" stroke="#6ee7b7"/>
+          <circle cx="509" cy="92" r="13" fill="#d1fae5" stroke="#0d7a5f" stroke-width="1.6"/>
+          <path d="M491 124 C491 109 527 109 527 124" fill="#d1fae5" stroke="#0d7a5f" stroke-width="1.6"/>
+          <text x="509" y="142" text-anchor="middle" font-size="11.5" font-weight="700" fill="#064e3b">Workstation</text>
+
+          <line x1="566" y1="107" x2="642" y2="107" stroke="#0d7a5f" stroke-width="2.2"/>
+          <polygon points="639,101 651,107 639,113" fill="#0d7a5f"/>
+          <text x="604" y="96" text-anchor="middle" font-size="10.5" font-weight="700" fill="#065f46">Ciphertext</text>
+          <text x="604" y="124" text-anchor="middle" font-size="10" fill="#0d7a5f">+ HAL tag</text>
+
+          <rect x="656" y="64" width="150" height="86" rx="10" fill="#ffffff" stroke="#0d7a5f" stroke-width="1.6"/>
+          <text x="731" y="88" text-anchor="middle" font-size="13" font-weight="700" fill="#065f46">Untrusted Cloud</text>
+          <text x="731" y="109" text-anchor="middle" font-size="11" fill="#475569">Sees only RNS lattice</text>
+          <text x="731" y="128" text-anchor="middle" font-size="11" font-weight="700" fill="#0d7a5f">Tampering halts login</text>
+
+          <rect x="458" y="172" width="348" height="78" rx="10" fill="#ffffff" stroke="#a7f3d0"/>
+          <text x="472" y="196" font-size="12" font-weight="700" fill="#065f46">Cryptographic Enforcement</text>
+          <text x="472" y="216" font-size="11.2" fill="#475569">1. 128-bit PQ CKKS hides all workstation telemetry.</text>
+          <text x="472" y="235" font-size="11.2" fill="#475569">2. 147-bit HAL MAC verifies every result before decrypt.</text>
+        </g>
+      </svg>
+    </div>
+    <p class="caption">
+      Rather than exposing plaintext clinician behavior to an external vendor or accepting cloud risk scores on faith, CKKS-HAL-SSO encrypts the context vector and authenticates the computation before decryption.
+    </p>
+    <div class="rigor">
+      <strong>Roaming workstations &amp; trust model:</strong> Designed for shared clinical workstations where encrypted baselines (<code>ct_base</code>) live centrally in the cloud while a clinician’s hardware authenticator holds only compact keys. Defends against an <em>honest-but-curious</em> IdP and an <em>actively malicious</em> cloud evaluator under a hardware-attested client model (like FIDO2/WebAuthn); defending against a compromised workstation requires a hospital policy enclave or threshold CKKS decryption.
+    </div>
+  </section>
+
+  <!-- STEP 2 -->
+  <section class="step" id="step-2">
+    <div class="step-head">
+      <span class="step-num">2</span>
+      <h2>Encrypt Eight Non-Biometric Workstation Signals</h2>
+    </div>
+    <div class="anim">
+      <svg viewBox="0 0 840 295" role="img" aria-label="Eight workstation signals encrypted under OpenFHE CKKS with a HAL CF13 tag">
+        <g>
+          <rect x="14" y="16" width="276" height="262" rx="14" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.6"/>
+          <text x="30" y="42" font-size="13.5" font-weight="700" fill="#0f172a">8 Context Signals (x ∈ [0, 1]⁸)</text>
+
+          <rect x="28" y="56" width="118" height="40" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+          <text x="38" y="73" font-size="11.5" font-weight="700" fill="#0f172a">Ward Wi-Fi</text>
+          <text x="38" y="89" font-size="10.4" fill="#0d7a5f" class="mono">0.96 · VLAN</text>
+
+          <rect x="156" y="56" width="118" height="40" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+          <text x="166" y="73" font-size="11.5" font-weight="700" fill="#0f172a">Active shift</text>
+          <text x="166" y="89" font-size="10.4" fill="#0d7a5f" class="mono">0.94 · roster</text>
+
+          <rect x="28" y="106" width="118" height="40" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+          <text x="38" y="123" font-size="11.5" font-weight="700" fill="#0f172a">Managed MDM</text>
+          <text x="38" y="139" font-size="10.4" fill="#0d7a5f" class="mono">0.98 · compliant</text>
+
+          <rect x="156" y="106" width="118" height="40" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+          <text x="166" y="123" font-size="11.5" font-weight="700" fill="#0f172a">Badge tap</text>
+          <text x="166" y="139" font-size="10.4" fill="#0d7a5f" class="mono">0.92 · NFC/PIV</text>
+
+          <rect x="28" y="156" width="118" height="40" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+          <text x="38" y="173" font-size="11.5" font-weight="700" fill="#0f172a">Chart pace</text>
+          <text x="38" y="189" font-size="10.4" fill="#0d7a5f" class="mono">0.94 · normal</text>
+
+          <rect x="156" y="156" width="118" height="40" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+          <text x="166" y="173" font-size="11.5" font-weight="700" fill="#0f172a">Geofence</text>
+          <text x="166" y="189" font-size="10.4" fill="#0d7a5f" class="mono">0.95 · on site</text>
+
+          <rect x="28" y="206" width="118" height="40" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+          <text x="38" y="223" font-size="11.5" font-weight="700" fill="#0f172a">Clinical hours</text>
+          <text x="38" y="239" font-size="10.4" fill="#0d7a5f" class="mono">0.90 · daytime</text>
+
+          <rect x="156" y="206" width="118" height="40" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+          <text x="166" y="223" font-size="11.5" font-weight="700" fill="#0f172a">Hardware key</text>
+          <text x="166" y="239" font-size="10.4" fill="#0d7a5f" class="mono">0.97 · TLS/key</text>
+        </g>
+
+        <g>
+          <line x1="296" y1="145" x2="358" y2="145" stroke="#0d7a5f" stroke-width="2.6"/>
+          <polygon points="354,139 367,145 354,151" fill="#0d7a5f"/>
+          <text x="330" y="131" text-anchor="middle" font-size="11.5" font-weight="700" fill="#065f46">scale</text>
+          <text x="330" y="164" text-anchor="middle" font-size="11.5" fill="#475569" class="mono">1/√8</text>
+        </g>
+
+        <g>
+          <rect x="374" y="28" width="234" height="176" rx="14" fill="#0f172a" stroke="#0d7a5f" stroke-width="2.2"/>
+          <text x="491" y="56" text-anchor="middle" font-size="14" font-weight="700" fill="#ffffff">OpenFHE CKKS Ciphertext</text>
+          <text x="491" y="76" text-anchor="middle" font-size="11.5" fill="#94a3b8">N = 16,384 · log₂ Q = 110 ≤ 411</text>
+          <rect x="392" y="90" width="198" height="46" rx="8" fill="#1e293b" stroke="#34d399"/>
+          <text x="491" y="110" text-anchor="middle" font-size="11.5" fill="#6ee7b7" class="mono">0e689e84c7aab763</text>
+          <text x="491" y="127" text-anchor="middle" font-size="11.5" fill="#6ee7b7" class="mono">94d2ccb38e9847f1</text>
+
+          <rect x="392" y="150" width="198" height="36" rx="8" fill="#0d7a5f"/>
+          <text x="491" y="172" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">+ HAL CF13 Tag (t = 3 keys)</text>
+        </g>
+
+        <g>
+          <rect x="374" y="218" width="234" height="48" rx="10" fill="#ecfdf5" stroke="#34d399"/>
+          <text x="491" y="239" text-anchor="middle" font-size="12" font-weight="700" fill="#065f46">Workstation Overhead</text>
+          <text x="491" y="256" text-anchor="middle" font-size="11" fill="#334155" class="mono">Encrypt 2.0 ms + Sign 4.6 ms</text>
+        </g>
+
+        <g>
+          <rect x="634" y="42" width="192" height="210" rx="14" fill="#eff6ff" stroke="#1e3a5f" stroke-width="1.8"/>
+          <text x="730" y="70" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1e3a5f">Local Key Custody</text>
+          <rect x="652" y="88" width="156" height="46" rx="8" fill="#ffffff" stroke="#bfdbfe"/>
+          <text x="730" y="108" text-anchor="middle" font-size="12" font-weight="700" fill="#1e3a5f">sk_CKKS</text>
+          <text x="730" y="124" text-anchor="middle" font-size="10.8" fill="#475569">Decrypts verified scalar</text>
+
+          <rect x="652" y="144" width="156" height="46" rx="8" fill="#ffffff" stroke="#bfdbfe"/>
+          <text x="730" y="164" text-anchor="middle" font-size="12" font-weight="700" fill="#1e3a5f">sk_HAL (3 limbs × 2)</text>
+          <text x="730" y="180" text-anchor="middle" font-size="10.8" fill="#475569">Verifies CF13 MAC tag</text>
+
+          <text x="730" y="220" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0d7a5f">Never leaves workstation</text>
+        </g>
+      </svg>
+    </div>
+    <p class="caption">
+      Instead of storing immutable biometrics, the workstation scales 8 context signals by 1/√8, encrypts them as a <span class="term" tabindex="0" data-gloss="OpenFHE CKKSRNS ciphertext at 128-bit post-quantum RLWE security (N=16,384, log2 Q=110 bits), supporting arithmetic directly on encrypted real numbers.">128-bit post-quantum ciphertext</span>, and signs them with a <span class="term" tabindex="0" data-gloss="Hardened Catalano–Fiore (CF13) homomorphic MAC using 3 parallel RNS keys (147-bit post-quantum soundness).">HAL CF13 MAC</span>.
+    </p>
+    <div class="rigor">
+      <strong>Parameters:</strong> <code>OpenFHE v1.6.1 CKKSRNS</code> (<code>FIXEDMANUAL</code>), <code>N = 16,384</code>, <code>log₂ Q = 110.0 ≤ 411</code> bits (<code>HEStd_128_quantum</code>). Scaling by <code>1/√8</code> preserves magnitude when all signals drop simultaneously (avoiding ℓ₂ false accepts).
+    </div>
+  </section>
+
+  <!-- STEP 3 -->
+  <section class="step" id="step-3">
+    <div class="step-head">
+      <span class="step-num">3</span>
+      <h2>Sender-Constrained Tokens &amp; Unlinkable Portals</h2>
+    </div>
+    <div class="anim">
+      <svg viewBox="0 0 840 278" role="img" aria-label="RFC 9449 DPoP sender-constrained tokens and UPPRESSO pairwise portal identifiers">
+        <g>
+          <rect x="16" y="64" width="186" height="148" rx="14" fill="#ecfdf5" stroke="#0d7a5f" stroke-width="1.8"/>
+          <text x="109" y="92" text-anchor="middle" font-size="13.5" font-weight="700" fill="#065f46">Workstation</text>
+          <rect x="30" y="106" width="158" height="42" rx="8" fill="#ffffff" stroke="#a7f3d0"/>
+          <text x="109" y="124" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0d7a5f">RFC 9449 DPoP</text>
+          <text x="109" y="140" text-anchor="middle" font-size="10.5" fill="#475569">Hardware ES256 proof</text>
+          <rect x="30" y="156" width="158" height="42" rx="8" fill="#ffffff" stroke="#a7f3d0"/>
+          <text x="109" y="174" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0d7a5f">UPPRESSO Blind</text>
+          <text x="109" y="190" text-anchor="middle" font-size="10.5" fill="#475569">Hides portal from IdP</text>
+        </g>
+
+        <g>
+          <line x1="206" y1="138" x2="278" y2="138" stroke="#334155" stroke-width="2.2"/>
+          <polygon points="274,132 286,138 274,144" fill="#334155"/>
+          <text x="242" y="124" text-anchor="middle" font-size="11" font-weight="700" fill="#1e3a5f">Blinded ID</text>
+          <text x="242" y="158" text-anchor="middle" font-size="10.5" fill="#475569" class="mono">pid_7ae2…</text>
+        </g>
+
+        <g>
+          <rect x="292" y="56" width="214" height="164" rx="14" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.8" stroke-dasharray="6 4"/>
+          <text x="399" y="84" text-anchor="middle" font-size="14" font-weight="700" fill="#0f172a">Hospital IdP (Curious)</text>
+          <rect x="310" y="100" width="178" height="48" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+          <text x="399" y="120" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1e3a5f">Verifies DPoP fail-closed</text>
+          <text x="399" y="137" text-anchor="middle" font-size="10.5" fill="#475569">Portal identity hidden (PID_RP)</text>
+          <rect x="310" y="158" width="178" height="46" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+          <text x="399" y="177" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0d7a5f">Session Binding (D_session)</text>
+          <text x="399" y="194" text-anchor="middle" font-size="10.5" fill="#475569">Blocks cross-login replay</text>
+        </g>
+
+        <g>
+          <line x1="510" y1="108" x2="588" y2="78" stroke="#0d7a5f" stroke-width="2.2"/>
+          <polygon points="582,73 596,75 587,85" fill="#0d7a5f"/>
+          <line x1="510" y1="168" x2="588" y2="198" stroke="#1e3a5f" stroke-width="2.2"/>
+          <polygon points="587,191 596,201 582,203" fill="#1e3a5f"/>
+        </g>
+
+        <g>
+          <rect x="600" y="20" width="224" height="100" rx="12" fill="#ffffff" stroke="#0d7a5f" stroke-width="1.8"/>
+          <text x="712" y="46" text-anchor="middle" font-size="13.5" font-weight="700" fill="#065f46">Clinical EHR Portal</text>
+          <rect x="620" y="58" width="184" height="28" rx="6" fill="#0f172a"/>
+          <text x="712" y="76" text-anchor="middle" font-size="11.5" fill="#6ee7b7" class="mono">sub: pair_kKjXSUx7…</text>
+          <text x="712" y="106" text-anchor="middle" font-size="11" fill="#475569">Distinct pairwise subject</text>
+
+          <rect x="642" y="128" width="140" height="22" rx="999" fill="#ecfdf5" stroke="#34d399"/>
+          <text x="712" y="143" text-anchor="middle" font-size="10.8" font-weight="700" fill="#065f46">4 / 4 Unlinkable</text>
+
+          <rect x="600" y="158" width="224" height="100" rx="12" fill="#ffffff" stroke="#1e3a5f" stroke-width="1.8"/>
+          <text x="712" y="184" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1e3a5f">REDCap / OMOP / Ops</text>
+          <rect x="620" y="196" width="184" height="28" rx="6" fill="#0f172a"/>
+          <text x="712" y="214" text-anchor="middle" font-size="11.5" fill="#93c5fd" class="mono">sub: pair_nrrtL1PO…</text>
+          <text x="712" y="244" text-anchor="middle" font-size="11" fill="#475569">Separate pairwise subject</text>
+        </g>
+      </svg>
+    </div>
+    <p class="caption">
+      <span class="term" tabindex="0" data-gloss="RFC 9449 Demonstrating Proof-of-Possession: binds each OAuth access token to a workstation private key so stolen tokens fail before cryptography runs.">RFC 9449 DPoP</span> stops stolen bearer tokens in 0.0 ms, while <span class="term" tabindex="0" data-gloss="Privacy-preserving SSO protocol that blinds relying-party IDs at the IdP (PID_RP) and assigns unique pairwise identifiers (sub_pair) per portal.">UPPRESSO</span> prevents cross-portal tracking across EHR, EPCS, REDCap/OMOP, and Operations.
+    </p>
+    <div class="rigor">
+      <strong>Oblivious P-256 UPPRESSO + DPoP:</strong> Enforces OAuth 2.1 + PKCE <code>S256</code> + <code>ES256</code> DPoP fail-closed. The client blinds <code>P_blind = r · H(rp_id)</code> on NIST P-256; the IdP evaluates <code>Q_blind = k_uid · P_blind</code> and signs <code>aud = PID_RP</code> without ever receiving plaintext <code>rp_id</code>; the client unblinds <code>r⁻¹ · Q_blind</code> for a deterministic per-portal <code>sub_pair</code> and opens <code>r</code> to the RP.
+    </div>
+  </section>
+
+  <!-- STEP 4 -->
+  <section class="step" id="step-4">
+    <div class="step-head">
+      <span class="step-num">4</span>
+      <h2>Blind Homomorphic Risk Scoring in the Cloud</h2>
+    </div>
+    <div class="anim">
+      <svg viewBox="0 0 840 280" role="img" aria-label="Untrusted cloud evaluator computing quadratic risk deviation over two OpenFHE ciphertexts">
+        <g>
+          <path d="M22 44 C22 33 214 33 214 44 L214 114 C214 125 22 125 22 114 Z" fill="#ffffff" stroke="#94a3b8" stroke-width="1.6"/>
+          <ellipse cx="118" cy="44" rx="96" ry="10" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.6"/>
+          <text x="118" y="76" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0f172a">Encrypted Baseline</text>
+          <text x="118" y="96" text-anchor="middle" font-size="11.5" fill="#0d7a5f" class="mono">ct_base = [4a91f0…]</text>
+
+          <rect x="22" y="154" width="192" height="92" rx="12" fill="#0f172a" stroke="#0d7a5f" stroke-width="1.8"/>
+          <text x="118" y="182" text-anchor="middle" font-size="12.5" font-weight="700" fill="#ffffff">Encrypted Current Context</text>
+          <text x="118" y="204" text-anchor="middle" font-size="11.5" fill="#6ee7b7" class="mono">ct_now = [0e689e…]</text>
+          <text x="118" y="226" text-anchor="middle" font-size="10.8" fill="#94a3b8">+ HAL CF13 tag</text>
+        </g>
+
+        <g>
+          <line x1="220" y1="84" x2="294" y2="120" stroke="#334155" stroke-width="2.2"/>
+          <polygon points="288,123 301,124 293,113" fill="#334155"/>
+          <line x1="220" y1="200" x2="294" y2="164" stroke="#334155" stroke-width="2.2"/>
+          <polygon points="293,171 301,160 288,161" fill="#334155"/>
+        </g>
+
+        <g>
+          <rect x="306" y="28" width="256" height="224" rx="14" fill="#f8fafc" stroke="#ef4444" stroke-width="1.8" stroke-dasharray="6 4"/>
+          <text x="434" y="56" text-anchor="middle" font-size="14" font-weight="700" fill="#0f172a">External Cloud Evaluator</text>
+          <text x="434" y="75" text-anchor="middle" font-size="11" fill="#64748b">Modeled as actively malicious</text>
+
+          <rect x="324" y="92" width="220" height="78" rx="10" fill="#ffffff" stroke="#0d7a5f" stroke-width="1.5"/>
+          <text x="434" y="114" text-anchor="middle" font-size="12" font-weight="700" fill="#0d7a5f">Depth-1 Quadratic Circuit</text>
+          <text x="434" y="136" text-anchor="middle" font-size="12.5" fill="#0f172a" class="mono">Risk = (1/8) Σ(xᵢ − bᵢ)²</text>
+          <text x="434" y="156" text-anchor="middle" font-size="10.5" fill="#475569">EvalSub + EvalMultNoRelin (10.6 ms)</text>
+
+          <rect x="324" y="182" width="220" height="52" rx="10" fill="#ecfdf5" stroke="#a7f3d0"/>
+          <text x="434" y="203" text-anchor="middle" font-size="11.5" font-weight="700" fill="#065f46">Lockstep HAL.Eval on MAC Tag</text>
+          <text x="434" y="221" text-anchor="middle" font-size="10.8" fill="#334155">Observes zero plaintext or scalar score</text>
+        </g>
+
+        <g>
+          <line x1="568" y1="140" x2="620" y2="140" stroke="#0d7a5f" stroke-width="2.4"/>
+          <polygon points="616,134 628,140 616,146" fill="#0d7a5f"/>
+        </g>
+
+        <g>
+          <rect x="632" y="64" width="192" height="152" rx="14" fill="#0f172a" stroke="#0d7a5f" stroke-width="2"/>
+          <text x="728" y="92" text-anchor="middle" font-size="13.5" font-weight="700" fill="#ffffff">Encrypted Result</text>
+          <rect x="648" y="106" width="160" height="42" rx="8" fill="#1e293b" stroke="#34d399"/>
+          <text x="728" y="125" text-anchor="middle" font-size="11.5" fill="#6ee7b7" class="mono">ct_out = [9f2c1b…]</text>
+          <text x="728" y="141" text-anchor="middle" font-size="10.5" fill="#94a3b8">Degree-2 RNS ciphertext</text>
+          <rect x="648" y="160" width="160" height="36" rx="8" fill="#0d7a5f"/>
+          <text x="728" y="182" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">+ Evaluated HAL Tag</text>
+        </g>
+      </svg>
+    </div>
+    <p class="caption">
+      Using <span class="term" tabindex="0" data-gloss="Homomorphic encryption allows addition and multiplication directly on encrypted polynomials so the output decrypts to the same score as plaintext evaluation.">homomorphic arithmetic</span>, the cloud evaluates squared risk deviation (or weighted trust) without observing the clinician’s signals or the resulting risk score.
+    </p>
+    <div class="rigor">
+      <strong>Algebraic compatibility:</strong> Avoiding relinearization (<code>EvalMultNoRelin</code>) and automatic rescaling (<code>FIXEDMANUAL</code>) keeps polynomial arithmetic exact in <code>𝔽_{q_j}[X]/(X^N + 1)</code>, preserving <code>CF13</code> MAC invariants (10.57 ms local / 9.58 ms Cloud Run).
+    </div>
+  </section>
+
+  <!-- STEP 5 -->
+  <section class="step" id="step-5">
+    <div class="step-head">
+      <span class="step-num">5</span>
+      <h2>Verify-Before-Decrypt: Stopping Forgery &amp; Oracle Probing</h2>
+    </div>
+    <div class="anim">
+      <svg viewBox="0 0 840 302" role="img" aria-label="HAL CF13 Verify-Before-Decrypt gate allowing authentic ciphertexts and aborting tampered inputs before decryption">
+        <g>
+          <rect x="14" y="14" width="812" height="126" rx="14" fill="#ecfdf5" stroke="#0d7a5f" stroke-width="1.8"/>
+          <text x="34" y="40" font-size="13.5" font-weight="700" fill="#065f46">Path A: Honest Evaluation</text>
+
+          <rect x="34" y="54" width="194" height="68" rx="10" fill="#0f172a" stroke="#0d7a5f"/>
+          <text x="131" y="82" text-anchor="middle" font-size="12" font-weight="700" fill="#ffffff">Authentic Ciphertext</text>
+          <text x="131" y="102" text-anchor="middle" font-size="11" fill="#6ee7b7">+ Matching HAL Tag</text>
+
+          <line x1="234" y1="88" x2="294" y2="88" stroke="#0d7a5f" stroke-width="2.4"/>
+          <polygon points="290,82 302,88 290,94" fill="#0d7a5f"/>
+
+          <rect x="306" y="50" width="236" height="76" rx="10" fill="#ffffff" stroke="#0d7a5f" stroke-width="1.8"/>
+          <text x="424" y="75" text-anchor="middle" font-size="13" font-weight="700" fill="#065f46">Workstation HAL Gate</text>
+          <text x="424" y="94" text-anchor="middle" font-size="11" fill="#334155">294,912 checks (c₀, c₁, c₂)</text>
+          <text x="424" y="113" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0d7a5f">PASS · Soundness ≤ 2⁻¹⁴⁷</text>
+
+          <line x1="546" y1="88" x2="606" y2="88" stroke="#0d7a5f" stroke-width="2.4"/>
+          <polygon points="602,82 614,88 602,94" fill="#0d7a5f"/>
+
+          <rect x="618" y="54" width="188" height="68" rx="10" fill="#0d7a5f"/>
+          <text x="712" y="83" text-anchor="middle" font-size="13.5" font-weight="700" fill="#ffffff">Proceed to Decrypt</text>
+          <text x="712" y="103" text-anchor="middle" font-size="11.5" fill="#d1fae5">Step 6 · 2.85 ms</text>
+        </g>
+
+        <g>
+          <rect x="14" y="158" width="812" height="128" rx="14" fill="#fef2f2" stroke="#c62828" stroke-width="1.8"/>
+          <text x="34" y="184" font-size="13.5" font-weight="700" fill="#991b1b">Path B: Compromised Cloud (1-Bit Flip, Forged Enc(0), Replay, or Tag Tamper)</text>
+
+          <rect x="34" y="198" width="194" height="70" rx="10" fill="#450a0a" stroke="#ef4444"/>
+          <text x="131" y="226" text-anchor="middle" font-size="12" font-weight="700" fill="#fecaca">Tampered Ciphertext</text>
+          <text x="131" y="246" text-anchor="middle" font-size="11" fill="#fca5a5">Or replayed session</text>
+
+          <line x1="234" y1="233" x2="294" y2="233" stroke="#c62828" stroke-width="2.4" stroke-dasharray="5 4"/>
+          <polygon points="290,227 302,233 290,239" fill="#c62828"/>
+
+          <rect x="306" y="194" width="236" height="78" rx="10" fill="#ffffff" stroke="#c62828" stroke-width="2"/>
+          <text x="424" y="219" text-anchor="middle" font-size="13" font-weight="700" fill="#991b1b">Workstation HAL Gate</text>
+          <text x="424" y="238" text-anchor="middle" font-size="11.5" fill="#7f1d1d">Tag mismatch detected</text>
+          <text x="424" y="257" text-anchor="middle" font-size="11.5" font-weight="700" fill="#c62828">HARD ABORT (100/100)</text>
+
+          <line x1="568" y1="198" x2="568" y2="270" stroke="#c62828" stroke-width="5" stroke-linecap="round"/>
+          <text x="590" y="239" text-anchor="middle" font-size="14" font-weight="800" fill="#c62828">✕</text>
+
+          <rect x="618" y="198" width="188" height="70" rx="10" fill="#fee2e2" stroke="#c62828" stroke-width="1.8"/>
+          <text x="712" y="226" text-anchor="middle" font-size="13" font-weight="700" fill="#991b1b">Decrypt Never Called</text>
+          <text x="712" y="246" text-anchor="middle" font-size="11" fill="#7f1d1d">0 / 100 adversarial decrypts</text>
+        </g>
+      </svg>
+    </div>
+    <p class="caption">
+      <span class="term" tabindex="0" data-gloss="Client-side security invariant requiring full HAL CF13 tag verification before invoking OpenFHE::Decrypt, blocking forged risk scores and IND-CPA^D key probing.">Verify-Before-Decrypt</span> halts execution whenever an attacker alters 1 bit, substitutes a forged encryption of zero, replays an earlier login, or modifies the MAC tag.
+    </p>
+    <div class="rigor">
+      <strong>All 3 ciphertext polynomials verified:</strong> Checks <code>16,384 slots × 2 RNS limbs × 3 keys × 3 degree-2 polynomials (c₀, c₁, c₂) = 294,912</code> MAC equations in constant time (17.38 ms local / 13.54 ms Cloud Run), achieving forgery bound <code>≤ 2⁻¹⁴⁷</code> and blocking bit-flips on any component (<code>c₀</code>, <code>c₁</code>, or <code>c₂</code>) before decryption.
+    </div>
+  </section>
+
+  <!-- STEP 6 -->
+  <section class="step" id="step-6">
+    <div class="step-head">
+      <span class="step-num">6</span>
+      <h2>Local Decryption &amp; Minimal SD-JWT Disclosure</h2>
+    </div>
+    <div class="anim">
+      <svg viewBox="0 0 840 268" role="img" aria-label="Workstation decrypts verified score and issues minimal RFC 9901 SD-JWT boolean claim to EHR or EPCS portal">
+        <g>
+          <rect x="16" y="28" width="256" height="212" rx="14" fill="#ecfdf5" stroke="#0d7a5f" stroke-width="1.8"/>
+          <text x="144" y="56" text-anchor="middle" font-size="13.5" font-weight="700" fill="#065f46">Workstation Decrypts</text>
+
+          <rect x="34" y="72" width="220" height="56" rx="8" fill="#ffffff" stroke="#a7f3d0"/>
+          <text x="144" y="96" text-anchor="middle" font-size="13" font-weight="700" fill="#0d7a5f" class="mono">Risk = 0.0001</text>
+          <text x="144" y="115" text-anchor="middle" font-size="11.5" fill="#475569">Policy threshold: ≤ 0.15</text>
+
+          <rect x="36" y="146" width="216" height="12" rx="6" fill="#d1fae5" stroke="#0d7a5f"/>
+          <line x1="100" y1="138" x2="100" y2="166" stroke="#0f172a" stroke-width="2.2"/>
+          <circle cx="44" cy="152" r="7" fill="#0d7a5f" stroke="#ffffff" stroke-width="2"/>
+          <text x="100" y="186" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">Threshold (0.15)</text>
+          <text x="144" y="216" text-anchor="middle" font-size="11.5" font-weight="700" fill="#065f46">Error &lt; 5 × 10⁻⁷ vs. plaintext</text>
+        </g>
+
+        <g>
+          <line x1="276" y1="134" x2="328" y2="134" stroke="#0d7a5f" stroke-width="2.4"/>
+          <polygon points="324,128 336,134 324,140" fill="#0d7a5f"/>
+        </g>
+
+        <g>
+          <rect x="342" y="28" width="228" height="212" rx="14" fill="#0f172a" stroke="#0d7a5f" stroke-width="2"/>
+          <text x="456" y="56" text-anchor="middle" font-size="13.5" font-weight="700" fill="#6ee7b7">RFC 9901 SD-JWT Pass</text>
+
+          <rect x="360" y="70" width="192" height="72" rx="8" fill="#1e293b" stroke="#34d399"/>
+          <text x="372" y="92" font-size="11.5" fill="#a7f3d0" class="mono">risk_cleared: true</text>
+          <text x="372" y="112" font-size="11.5" fill="#a7f3d0" class="mono">sub: pair_kKjX…</text>
+          <text x="372" y="131" font-size="10.8" fill="#6ee7b7" class="mono">HIPAA 164.312(d)</text>
+
+          <text x="456" y="168" text-anchor="middle" font-size="11.5" font-weight="700" fill="#fca5a5">Withheld from Portal:</text>
+          <text x="456" y="188" text-anchor="middle" font-size="11" fill="#94a3b8">No Wi-Fi, geofence, or shift</text>
+          <text x="456" y="206" text-anchor="middle" font-size="11" fill="#94a3b8">No chart-lookup velocity</text>
+          <text x="456" y="224" text-anchor="middle" font-size="11" fill="#94a3b8">No global clinician identifier</text>
+        </g>
+
+        <g>
+          <line x1="574" y1="134" x2="626" y2="134" stroke="#0d7a5f" stroke-width="2.4"/>
+          <polygon points="622,128 634,134 622,140" fill="#0d7a5f"/>
+        </g>
+
+        <g>
+          <rect x="636" y="42" width="190" height="184" rx="14" fill="#ffffff" stroke="#0d7a5f" stroke-width="2"/>
+          <circle cx="731" cy="84" r="22" fill="#ecfdf5" stroke="#0d7a5f" stroke-width="2.2"/>
+          <path d="M721 84 L728 91 L742 76" fill="none" stroke="#0d7a5f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <text x="731" y="130" text-anchor="middle" font-size="13.5" font-weight="700" fill="#065f46">EHR / EPCS / REDCap</text>
+          <text x="731" y="152" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0d7a5f">Access Granted</text>
+          <text x="731" y="178" text-anchor="middle" font-size="11" fill="#475569" class="mono">37.5 ms local</text>
+          <text x="731" y="196" text-anchor="middle" font-size="11" fill="#475569" class="mono">41.4 ms Cloud Run</text>
+        </g>
+      </svg>
+    </div>
+    <p class="caption">
+      After verification passes, the workstation decrypts the scalar score locally, checks policy, and presents a minimal <span class="term" tabindex="0" data-gloss="Selective Disclosure JSON Web Token (RFC 9901): reveals only clinical_risk_cleared: true and HIPAA metadata without exposing underlying workstation signals.">RFC 9901 SD-JWT</span> to the clinical or research portal.
+    </p>
+    <div class="rigor">
+      <strong>Measured performance &amp; slot summation:</strong> Because Mode A omits rotation key-switching to keep <code>CF13</code> exact, <code>OpenFHE::Decrypt</code> returns the 8 elementwise slots <code>[(xᵢ − bᵢ)² / 8]</code> summed locally on the workstation. Mean total C++ runtime is <code>37.45 ± 1.61 ms</code> locally and <code>41.43 ± 1.66 ms</code> on Cloud Run (2 vCPU), with error <code>&lt; 5 × 10⁻⁷</code>.
+    </div>
+  </section>
+
+  <!-- LATTICE RISK & CRYPTOGRAPHIC DIVERSITY -->
+  <section class="step" id="lattice-risks">
+    <div class="step-head">
+      <span class="step-num" style="background:var(--brand2)">?</span>
+      <h2>What About Attacks on Lattice Cryptography?</h2>
+    </div>
+    <p class="caption">
+      No lattice scheme is unconditionally immune to a future polynomial-time breakthrough on general Ring-LWE. Like NIST FIPS 203 and FIPS 204, ciphertext confidentiality in <strong>CKKS-HAL-SSO</strong> rests on structured RLWE over a power-of-two cyclotomic ring (a rank-1 case of Module-LWE). Four architectural properties govern resilience against both practical attacks and recent AI-assisted asymptotic results:
+    </p>
+    <div class="lattice-grid">
+      <div class="lattice-card">
+        <h4>1. Practical Margin vs. Galactic Lattice Algorithms</h4>
+        <p>Anthropic's Nov 2026 Lean-4 quantum algorithms (<a href="https://cirg.org/statements/1/" target="_blank" rel="noopener noreferrer">CIRG assessment</a>) target structured lattices only asymptotically—with <strong>zero classical speedup</strong> and galactic quantum cost (&gt;2¹⁰⁰⁰ ops). Combined with dense <code>UNIFORM_TERNARY</code> secrets and depth-1 <code>log₂ Q = 110</code> bits (<strong>301 bits below</strong> the 411-bit quantum ceiling), we avoid both sparse-secret ML attacks (SALSA) and deep-modulus regimes.</p>
+      </div>
+      <div class="lattice-card">
+        <h4>2. Blocks IND-CPAᴰ Key Recovery</h4>
+        <p>Raw CKKS decryption leaks approximation noise that can expose the secret key. Enforcing <code>HAL.Verify</code> before <code>Decrypt</code> stops active probing (0/100 adversarial decrypts), and portals see only a boolean SD-JWT—never the decrypted scalar.</p>
+      </div>
+      <div class="lattice-card">
+        <h4>3. Cryptographic Diversity (Non-Lattice Integrity)</h4>
+        <p>Preventing forged <code>Risk = 0.00</code> logins does <strong>not</strong> depend on lattice, RSA, or ECC hardness. Hardened HAL <code>CF13</code> (<code>t = 3</code>) gets its 147-bit soundness from finite-field polynomial algebra plus <code>AES-256-CTR</code> / <code>HMAC-SHA256</code> across all 3 degree-2 ciphertext polynomials <code>(c₀, c₁, c₂)</code>.</p>
+      </div>
+      <div class="lattice-card">
+        <h4>4. Honest Production Scope (Outer ECC Migration)</h4>
+        <p>While the CKKS core and HAL MAC are post-quantum today, outer OAuth DPoP / SD-JWT signatures (<code>ES256</code>) and oblivious UPPRESSO blinding (<code>P-256</code>) still rely on elliptic-curve groups. Amid Dec 2026 RSA/ECC migration acceleration (2027 industry targets / 2030 NIST IR 8547), upgrading those outer primitives to <code>ML-DSA-65</code> (FIPS 204), hash-based <code>SLH-DSA</code> (FIPS 205), and a post-quantum OPRF is the top production priority.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- RECAP -->
+  <section class="recap">
+    <h3>Key Architectural Guarantees</h3>
+    <ul>
+      <li><strong>No cloud telemetry exposure:</strong> OpenFHE <code>CKKSRNS</code> (128-bit post-quantum) hides all 8 workstation signals during cloud evaluation.</li>
+      <li><strong>No forged low-risk approvals:</strong> Hardened HAL <code>CF13</code> (147-bit soundness) checks all 294,912 polynomial-coefficient equations across <code>(c₀, c₁, c₂)</code> before decryption, stopping 100/100 tampering, forgery, and replay trials.</li>
+      <li><strong>No cross-portal profiling:</strong> RFC 9449 DPoP blocks stolen tokens, UPPRESSO isolates 4/4 pairwise portal IDs, and SD-JWT discloses only <code>clinical_risk_cleared: true</code>.</li>
+    </ul>
+  </section>
+
+  <!-- INTERACTIVE CONCEPT CHECK -->
+  <section class="quiz" id="concept-check">
+    <h3>Concept Check (4 Questions)</h3>
+
+    <div class="q" data-step-hint="2">
+      <p>1. Where are the OpenFHE CKKS and HAL secret keys stored during authentication?</p>
+      <div class="opts">
+        <button type="button">On the external cloud risk server so it can evaluate the signals</button>
+        <button type="button" data-ok>Exclusively on the clinician's managed workstation (never transmitted to the cloud)</button>
+        <button type="button">Inside the target EHR portal database</button>
+      </div>
+      <div class="fb"></div>
+    </div>
+
+    <div class="q" data-step-hint="5">
+      <p>2. A compromised cloud evaluator returns a forged encryption of zero (Risk = 0.00) for a stolen account. What happens?</p>
+      <div class="opts">
+        <button type="button">The workstation decrypts the forged score and opens EPCS</button>
+        <button type="button">The IdP detects the forgery by inspecting plaintext ward Wi-Fi</button>
+        <button type="button" data-ok>The HAL CF13 Verify-Before-Decrypt gate detects the tag mismatch and aborts without calling OpenFHE::Decrypt</button>
+      </div>
+      <div class="fb"></div>
+    </div>
+
+    <div class="q" data-step-hint="3">
+      <p>3. Why can the Clinical EHR Portal and REDCap/Operations portals not correlate a clinician's sessions?</p>
+      <div class="opts">
+        <button type="button" data-ok>UPPRESSO blinds the portal identity at the IdP (PID_RP) and issues a distinct pairwise subject (sub_pair) per portal</button>
+        <button type="button">Each portal encrypts data with a different browser cookie</button>
+        <button type="button">OpenFHE deletes the user's enrolled baseline after every login</button>
+      </div>
+      <div class="fb"></div>
+    </div>
+
+    <div class="q" data-step-hint="6">
+      <p>4. What information does the target clinical portal receive in the final RFC 9901 SD-JWT?</p>
+      <div class="opts">
+        <button type="button">The clinician's ward Wi-Fi, shift schedule, geofence, and chart-lookup velocity</button>
+        <button type="button" data-ok>Only the signed boolean clinical_risk_cleared: true, HIPAA rule metadata, and an unlinkable pairwise ID</button>
+        <button type="button">The raw 16,384-degree OpenFHE ciphertext and secret key</button>
+      </div>
+      <div class="fb"></div>
+    </div>
+  </section>
+
+  <!-- GLOSSARY -->
+  <section class="glossary">
+    <h3>Cryptographic &amp; Federation Glossary</h3>
+    <dl>
+      <dt>OpenFHE CKKSRNS</dt>
+      <dd>Open-source (BSD-2-Clause) approximate homomorphic encryption scheme evaluating real-number risk formulas directly on 128-bit post-quantum RLWE ciphertexts.</dd>
+      <dt>HAL CF13 (t = 3)</dt>
+      <dd>Hardened Catalano–Fiore homomorphic MAC using three parallel RNS keys per limb, providing 147-bit post-quantum soundness over exact depth-1 quadratic evaluations.</dd>
+      <dt>Verify-Before-Decrypt</dt>
+      <dd>Client-side invariant requiring full constant-time HAL verification prior to calling <code>OpenFHE::Decrypt</code>, blocking score forgery and <code>IND-CPAᴰ</code> key-recovery probing.</dd>
+      <dt>RFC 9449 DPoP</dt>
+      <dd>Sender-constrained OAuth token binding using a workstation-held <code>ES256</code> key, rejecting stolen access tokens fail-closed before invoking OpenFHE.</dd>
+      <dt>UPPRESSO</dt>
+      <dd>Privacy-preserving SSO blinding scheme hiding relying-party identity from the IdP (<code>PID_RP</code>) and assigning unlinkable pairwise subjects (<code>sub_pair</code>) per portal.</dd>
+      <dt>RFC 9901 SD-JWT</dt>
+      <dd>Selective Disclosure JWT asserting HIPAA <code>45 CFR §164.312(d)</code> risk clearance (<code>clinical_risk_cleared: true</code>) without disclosing raw workstation telemetry.</dd>
+    </dl>
+  </section>
+
+  <div class="bottom-cta">
+    <p>Inspect the live OpenFHE v1.6.1 ciphertexts, adjust the 8 context signals, and test all 5 attack modes directly.</p>
+    <a class="pill-link primary" href="/">Return to Live Interactive Simulator</a>
+  </div>
+</main>
+
+<script>
+  function setGuideTheme(mode) {
+    var t = mode === 'night' ? 'night' : 'day';
+    document.documentElement.setAttribute('data-theme', t);
+    try { localStorage.setItem('ckks-theme', t); } catch (e) {}
+    var bDay = document.getElementById('guide-day');
+    var bNight = document.getElementById('guide-night');
+    if (bDay && bNight) {
+      bDay.classList.toggle('active', t === 'day');
+      bDay.setAttribute('aria-pressed', String(t === 'day'));
+      bNight.classList.toggle('active', t === 'night');
+      bNight.setAttribute('aria-pressed', String(t === 'night'));
+    }
+  }
+  setGuideTheme(document.documentElement.getAttribute('data-theme') || 'day');
+  document.getElementById('guide-day').addEventListener('click', function () { setGuideTheme('day'); });
+  document.getElementById('guide-night').addEventListener('click', function () { setGuideTheme('night'); });
+
+  document.querySelectorAll('.term').forEach(function (t) {
+    var gloss = t.getAttribute('data-gloss');
+    if (gloss && !t.querySelector('.tip')) {
+      var tip = document.createElement('span');
+      tip.className = 'tip';
+      tip.textContent = gloss;
+      t.appendChild(tip);
+    }
+    t.addEventListener('click', function (e) { e.preventDefault(); t.focus(); });
+  });
+
+  document.querySelectorAll('.q').forEach(function (q) {
+    var btns = q.querySelectorAll('button');
+    var fb = q.querySelector('.fb');
+    var hintStep = q.getAttribute('data-step-hint') || '1';
+    btns.forEach(function (b) {
+      b.addEventListener('click', function () {
+        btns.forEach(function (x) { x.classList.remove('ok', 'bad'); });
+        if (b.hasAttribute('data-ok')) {
+          b.classList.add('ok');
+          fb.textContent = 'Correct.';
+        } else {
+          b.classList.add('bad');
+          fb.textContent = 'Incorrect — review Step ' + hintStep + ' above.';
+        }
+      });
+    });
+  });
+</script>
+</body>
+</html>

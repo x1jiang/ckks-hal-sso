@@ -1,0 +1,10 @@
+.venv/
+third_party/
+engine/build/
+paper/
+webapp/.fast/
+eval_tasks_rubrics.md
+**/__pycache__/
+.pytest_cache/
+*.pyc
+.DS_Store

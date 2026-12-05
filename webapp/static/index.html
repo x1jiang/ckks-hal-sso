@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="day">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CKKS-HAL-SSO · Healthcare Zero-Trust Encrypted SSO</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("ckks-theme");
+        if (saved === "night" || saved === "day") {
+          document.documentElement.setAttribute("data-theme", saved);
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <!-- Borderless Floating Header -->
+  <header class="site-header" id="site-header">
+    <div class="shell header-bar">
+      <a href="#top" class="wordmark">CKKS-HAL-SSO</a>
+      <nav class="header-nav" aria-label="Primary navigation">
+        <a href="/overview" class="nav-link nav-guide">Simplified explanation</a>
+        <a href="#standard" class="nav-link">128-bit proof</a>
+        <a href="#inspector" class="nav-link">Inspector</a>
+        <div class="sec-switch" role="group" aria-label="Homomorphic encryption security standard">
+          <button id="btn-sec-quantum" class="sec-btn active" type="button" aria-pressed="true">128-bit Quantum</button>
+          <button id="btn-sec-classic" class="sec-btn" type="button" aria-pressed="false">128-bit Classic</button>
+        </div>
+        <div class="theme-switch" role="group" aria-label="Day or night theme">
+          <button id="btn-theme-day" class="theme-btn active" type="button" aria-pressed="true">Day</button>
+          <button id="btn-theme-night" class="theme-btn" type="button" aria-pressed="false">Night</button>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Full-Bleed Spruce Ink Living Simulator Stage -->
+  <section class="vault-hero" id="top">
+    <div class="shell vault-inner">
+      <div class="hero-header">
+        <h1>Post-Quantum Encrypted Clinical SSO</h1>
+        <p class="hero-copy">
+          Score 8 workstation signals under 128-bit OpenFHE CKKS and verify integrity with HAL CF13 before decrypting or unlocking EHR and EPCS portals.
+        </p>
+      </div>
+
+      <!-- One-Click Guided Demo Missions -->
+      <div class="missions-strip" id="missions-strip" role="group" aria-label="Guided scenarios">
+        <span class="missions-label">Scenario presets:</span>
+        <div class="missions-row">
+          <button type="button" class="mission-btn active" data-mission="normal">1. Normal shift</button>
+          <button type="button" class="mission-btn" data-mission="stolen">2. Stolen account (3 AM)</button>
+          <button type="button" class="mission-btn" data-mission="forge">3. Forged cloud Risk = 0</button>
+          <button type="button" class="mission-btn" data-mission="dpop">4. Stolen token (wrong DPoP)</button>
+        </div>
+        <p id="mission-hint" class="mission-hint">
+          All 5 protocol stages pass and unlock the target portal with a minimal SD-JWT boolean claim.
+        </p>
+      </div>
+
+      <!-- Interactive 5-Step Guided Walkthrough + Live Visual Flow Map -->
+      <div class="walkthrough-bar" id="walkthrough-bar" aria-live="polite">
+        <div class="wt-top">
+          <div class="wt-steps" id="wt-steps" role="tablist" aria-label="Protocol execution steps">
+            <button type="button" class="wt-step active" data-step="1"><span class="wt-num">1</span> Encrypt</button>
+            <button type="button" class="wt-step" data-step="2"><span class="wt-num">2</span> DPoP &amp; Blind ID</button>
+            <button type="button" class="wt-step" data-step="3"><span class="wt-num">3</span> Blind Eval</button>
+            <button type="button" class="wt-step" data-step="4"><span class="wt-num">4</span> HAL Verify</button>
+            <button type="button" class="wt-step" data-step="5"><span class="wt-num">5</span> Decrypt &amp; SD-JWT</button>
+          </div>
+          <div class="wt-controls">
+            <a href="/overview" class="wt-ctrl wt-ctrl-link">Simplified explanation</a>
+            <button id="btn-wt-prev" class="wt-ctrl" type="button">Back</button>
+            <button id="btn-wt-next" class="wt-ctrl wt-ctrl-accent" type="button">Next step</button>
+            <button id="btn-wt-play" class="wt-ctrl" type="button">Auto-play</button>
+          </div>
+        </div>
+
+        <!-- Live Step-Synchronized 5-Actor Visual Flow Diagram (Clickable Nodes) -->
+        <div class="flow-map-wrap">
+          <svg id="live-flow-svg" class="live-flow-svg" viewBox="0 0 1120 148" role="img" aria-label="Live 5-stage visual flow map showing Workstation, Hospital IdP, Blind Cloud, HAL Verify Gate, and Target Portal">
+            <!-- Arrows 1->2, 2->3, 3->4, 4->5 -->
+            <g class="flow-arrow-group" id="farr-1">
+              <line class="flow-line" x1="202" y1="74" x2="234" y2="74" />
+              <polygon class="flow-head" points="230,68 242,74 230,80" />
+            </g>
+            <g class="flow-arrow-group" id="farr-2">
+              <line class="flow-line" x1="428" y1="74" x2="460" y2="74" />
+              <polygon class="flow-head" points="456,68 468,74 456,80" />
+            </g>
+            <g class="flow-arrow-group" id="farr-3">
+              <line class="flow-line" x1="654" y1="74" x2="686" y2="74" />
+              <polygon class="flow-head" points="682,68 694,74 682,80" />
+            </g>
+            <g class="flow-arrow-group" id="farr-4">
+              <line class="flow-line" x1="880" y1="74" x2="912" y2="74" />
+              <polygon class="flow-head" points="908,68 920,74 908,80" />
+            </g>
+
+            <!-- Node 1: Clinical Workstation -->
+            <g class="flow-node" id="fnode-1" data-step="1" tabindex="0" role="button" aria-label="Step 1: Workstation">
+              <rect class="fn-box" x="10" y="14" width="190" height="120" rx="14" />
+              <circle class="fn-badge" cx="34" cy="36" r="12" />
+              <text class="fn-num" x="34" y="40" text-anchor="middle">1</text>
+              <text class="fn-title" x="54" y="41">Workstation</text>
+              <text class="fn-sub" x="24" y="68">Encrypt 8 signals + MAC</text>
+              <rect class="fn-pill" x="22" y="84" width="166" height="36" rx="8" />
+              <text class="fn-data" id="fdata-1" x="105" y="106" text-anchor="middle">Encrypting...</text>
+            </g>
+
+            <!-- Node 2: Hospital IdP (DPoP + UPPRESSO) -->
+            <g class="flow-node" id="fnode-2" data-step="2" tabindex="0" role="button" aria-label="Step 2: Hospital IdP">
+              <rect class="fn-box" x="236" y="14" width="190" height="120" rx="14" />
+              <circle class="fn-badge" cx="260" cy="36" r="12" />
+              <text class="fn-num" x="260" y="40" text-anchor="middle">2</text>
+              <text class="fn-title" x="280" y="41">Hospital IdP</text>
+              <text class="fn-sub" x="250" y="68">DPoP + blinded PID_RP</text>
+              <rect class="fn-pill" x="248" y="84" width="166" height="36" rx="8" />
+              <text class="fn-data" id="fdata-2" x="331" y="106" text-anchor="middle">Standby</text>
+            </g>
+
+            <!-- Node 3: Blind Cloud Risk Engine -->
+            <g class="flow-node" id="fnode-3" data-step="3" tabindex="0" role="button" aria-label="Step 3: Untrusted Cloud">
+              <rect class="fn-box" x="462" y="14" width="190" height="120" rx="14" />
+              <circle class="fn-badge" cx="486" cy="36" r="12" />
+              <text class="fn-num" x="486" y="40" text-anchor="middle">3</text>
+              <text class="fn-title" x="506" y="41">Untrusted Cloud</text>
+              <text class="fn-sub" x="476" y="68">Blind quadratic eval</text>
+              <rect class="fn-pill" x="474" y="84" width="166" height="36" rx="8" />
+              <text class="fn-data" id="fdata-3" x="557" y="106" text-anchor="middle">Standby</text>
+            </g>
+
+            <!-- Node 4: HAL Verify Gate -->
+            <g class="flow-node" id="fnode-4" data-step="4" tabindex="0" role="button" aria-label="Step 4: HAL Verify Gate">
+              <rect class="fn-box" x="688" y="14" width="190" height="120" rx="14" />
+              <circle class="fn-badge" cx="712" cy="36" r="12" />
+              <text class="fn-num" x="712" y="40" text-anchor="middle">4</text>
+              <text class="fn-title" x="732" y="41">HAL CF13 Gate</text>
+              <text class="fn-sub" x="702" y="68">Verify before decrypt</text>
+              <rect class="fn-pill" x="700" y="84" width="166" height="36" rx="8" />
+              <text class="fn-data" id="fdata-4" x="783" y="106" text-anchor="middle">Standby</text>
+            </g>
+
+            <!-- Node 5: Target Portal -->
+            <g class="flow-node" id="fnode-5" data-step="5" tabindex="0" role="button" aria-label="Step 5: Target Portal">
+              <rect class="fn-box" x="914" y="14" width="196" height="120" rx="14" />
+              <circle class="fn-badge" cx="938" cy="36" r="12" />
+              <text class="fn-num" x="938" y="40" text-anchor="middle">5</text>
+              <text class="fn-title" id="ftitle-5" x="958" y="41">Target Portal</text>
+              <text class="fn-sub" x="928" y="68">Decrypt + SD-JWT</text>
+              <rect class="fn-pill" x="926" y="84" width="172" height="36" rx="8" />
+              <text class="fn-data" id="fdata-5" x="1012" y="106" text-anchor="middle">Locked</text>
+            </g>
+          </svg>
+        </div>
+
+        <div class="wt-narration" id="wt-narration">
+          <strong id="wt-title">Step 1 of 5: Encrypt clinical workstation context &amp; sign HAL tag</strong>
+          <p id="wt-body">Loading live OpenFHE v1.6.1 128-bit cryptographic engine...</p>
+        </div>
+
+        <!-- Collapsible Live Trace (keeps primary stage clean while preserving full protocol inspection) -->
+        <details class="trace-disclosure">
+          <summary>Show live protocol &amp; UI trace for this step</summary>
+          <div class="wt-trace" id="wt-trace" aria-label="Protocol trace for current step">
+            <div class="trace-col">
+              <span class="trace-k">UI sends / reads</span>
+              <code id="trace-ui-in">Waiting for session...</code>
+            </div>
+            <div class="trace-col">
+              <span class="trace-k">Crypto / SSO call</span>
+              <code id="trace-proto">Waiting for engine...</code>
+            </div>
+            <div class="trace-col">
+              <span class="trace-k">UI updates</span>
+              <code id="trace-ui-out">Waiting for output...</code>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <!-- 3-Zone Live Interactive Simulator -->
+      <div class="simulator-frame" id="simulator-frame">
+        <!-- Zone 1: Clinical Workstation -->
+        <div class="sim-zone" id="zone-device">
+          <div class="zone-head">
+            <span class="zone-step">1</span>
+            <h2>Clinical workstation</h2>
+          </div>
+
+          <div class="zone-controls">
+            <div class="mini-field">
+              <label for="sel-user">Clinician / faculty</label>
+              <select id="sel-user"></select>
+            </div>
+            <div class="mini-field">
+              <label for="sel-rp">Institutional portal</label>
+              <select id="sel-rp"></select>
+            </div>
+          </div>
+
+          <div class="mini-field">
+            <label>Quick clinical scenario (or drag any signal below)</label>
+            <div class="seg-row" id="probe-seg" role="group" aria-label="Clinical login scenario">
+              <button type="button" class="seg-opt active" data-probe="normal_shift" aria-pressed="true">Normal shift</button>
+              <button type="button" class="seg-opt" data-probe="remote_consult" aria-pressed="false">Remote consult</button>
+              <button type="button" class="seg-opt" data-probe="stolen_account" aria-pressed="false">Stolen account</button>
+            </div>
+          </div>
+
+          <!-- 8 Tangible Interactive Clinical Context Sliders -->
+          <div class="signals-panel">
+            <div class="wave-head">
+              <span>Live clinical context signals</span>
+              <span id="signals-legend" class="wave-legend">White tick = normal baseline</span>
+            </div>
+            <div id="signals-grid" class="signals-grid" role="group" aria-label="Clinical context risk sliders"></div>
+          </div>
+
+          <p class="zone-foot" id="device-foot">Zero surveillance: raw ward, shift, and chart pace stay encrypted inside OpenFHE.</p>
+        </div>
+
+        <!-- Connector 1 -> 2 -->
+        <div class="zone-connector" aria-hidden="true">
+          <svg viewBox="0 0 36 80" class="conn-svg">
+            <line id="conn-1" class="conn-line ok" x1="18" y1="8" x2="18" y2="72" />
+            <polygon id="conn-1-arrow" class="conn-arrow ok" points="12,36 24,40 12,44" />
+          </svg>
+        </div>
+
+        <!-- Zone 2: Untrusted Cloud Risk Engine -->
+        <div class="sim-zone" id="zone-cloud">
+          <div class="zone-head">
+            <span class="zone-step">2</span>
+            <h2>Untrusted cloud risk engine</h2>
+          </div>
+
+          <!-- Real OpenFHE RNS Ciphertext Preview -->
+          <div class="cipher-window">
+            <div class="wave-head">
+              <span>What the cloud vendor sees</span>
+              <span id="cipher-deg" class="mono-muted">OpenFHE CKKS</span>
+            </div>
+            <div id="cipher-hex" class="cipher-hex">Initializing 128-bit lattice...</div>
+            <p class="cipher-note">16,384-degree encrypted polynomial. Zero ward location, shift time, or chart velocity visible.</p>
+          </div>
+
+          <div class="mini-field">
+            <label for="sel-attack">Simulate a cloud or token attack</label>
+            <select id="sel-attack">
+              <option value="none">Honest cloud (no attack)</option>
+              <option value="bitflip_ciphertext">Attack: Flip 1 bit of ciphertext (c₀)</option>
+              <option value="bitflip_c1">Attack: Flip 1 bit of ciphertext (c₁)</option>
+              <option value="bitflip_c2">Attack: Flip 1 bit of ciphertext (c₂)</option>
+              <option value="forge_score_zero">Attack: Fake low risk = 0.00 (bypass gate)</option>
+              <option value="replay_session">Attack: Replay old low-risk SSO session</option>
+              <option value="tamper_tag">Attack: Tamper HAL integrity tag</option>
+              <option value="forged_dpop">Attack: Use stolen token (wrong DPoP key)</option>
+            </select>
+          </div>
+
+          <div class="zone-controls">
+            <div class="mini-field">
+              <label for="sel-circuit">Risk formula</label>
+              <select id="sel-circuit">
+                <option value="squared_diff">Risk deviation (lower is safer)</option>
+                <option value="dot_product">Trust score (higher is safer)</option>
+              </select>
+            </div>
+            <div class="mini-field">
+              <label for="inp-threshold">Policy threshold</label>
+              <input id="inp-threshold" type="number" step="0.05" value="0.15" />
+            </div>
+          </div>
+
+          <p class="zone-foot" id="cloud-foot">Scores risk blindly on encrypted vectors and outputs a HAL proof.</p>
+        </div>
+
+        <!-- Connector 2 -> 3 -->
+        <div class="zone-connector" aria-hidden="true">
+          <svg viewBox="0 0 36 80" class="conn-svg">
+            <line id="conn-2" class="conn-line ok" x1="18" y1="8" x2="18" y2="72" />
+            <polygon id="conn-2-arrow" class="conn-arrow ok" points="12,36 24,40 12,44" />
+          </svg>
+        </div>
+
+        <!-- Zone 3: HAL Gate & Target Portal -->
+        <div class="sim-zone zone-app" id="zone-app" aria-live="polite">
+          <div class="zone-head">
+            <span class="zone-step">3</span>
+            <h2 id="app-card-name">Clinical EHR &amp; Chart Portal</h2>
+          </div>
+
+          <!-- Animated Vault Lock + Verdict -->
+          <div class="lock-stage" id="lock-stage">
+            <svg id="lock-svg" class="lock-svg" viewBox="0 0 52 52" role="img" aria-label="HAL verification gate lock">
+              <circle class="lock-ring" cx="26" cy="26" r="24" />
+              <path id="lock-shackle" class="lock-shackle" d="M19,24 L19,18 C19,14 33,14 33,18 L33,24" fill="none" stroke-width="2.4" stroke-linecap="round" />
+              <rect class="lock-body" x="15" y="24" width="22" height="15" rx="3.5" fill="none" stroke-width="2.4" />
+              <circle class="lock-dot" cx="26" cy="31.5" r="2.2" />
+            </svg>
+            <div class="lock-copy">
+              <strong id="verdict-title">Running OpenFHE...</strong>
+              <span id="verdict-sub">Checking HAL proof before decryption</span>
+            </div>
+          </div>
+
+          <!-- Visual Risk Score vs Threshold Gauge -->
+          <div class="score-strip">
+            <div class="wave-head">
+              <span>Risk score vs. policy threshold</span>
+              <span id="score-val" class="mono-bright">—</span>
+            </div>
+            <div class="gauge-rail" id="gauge-rail">
+              <div id="gauge-thresh" class="gauge-thresh"></div>
+              <div id="gauge-dot" class="gauge-dot"></div>
+            </div>
+            <div class="score-sub" id="score-sub">Waiting for encrypted result...</div>
+          </div>
+
+          <!-- Portal Session Facts -->
+          <div class="app-facts">
+            <div class="fact-row"><span>HAL gate</span><strong id="fact-hal">—</strong></div>
+            <div class="fact-row"><span>OpenFHE decrypt</span><strong id="fact-dec">—</strong></div>
+            <div class="fact-row"><span>Pairwise ID</span><code id="fact-sub">—</code></div>
+            <div class="fact-row"><span>Shared to portal</span><strong id="fact-claim">SD-JWT boolean only</strong></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Primary Action & Timing Strip -->
+      <div class="action-strip">
+        <div class="action-buttons">
+          <button id="btn-run" class="btn-primary" type="button">Restart Step 1 walkthrough</button>
+          <button id="btn-compare" class="btn-ghost" type="button">Compare EHR vs. Operations privacy</button>
+        </div>
+
+        <div class="timing-inline">
+          <div class="timing-meta">
+            <span>Live OpenFHE + HAL latency</span>
+            <strong id="timing-total">—</strong>
+          </div>
+          <div id="flame-track" class="flame-track" role="img" aria-label="Proportional timing breakdown"></div>
+          <div id="flame-legend" class="flame-legend"></div>
+        </div>
+      </div>
+
+      <!-- Cross-Portal Privacy Comparison (revealed when Compare button is clicked) -->
+      <div id="privacy-drawer" class="privacy-drawer hidden">
+        <div class="drawer-top">
+          <div>
+            <h3>Cross-portal privacy proven: EHR and Operations portals cannot link sessions</h3>
+            <p id="privacy-lead">Neither portal can correlate this clinician's activity, and the IdP saw only blinded RP commitments.</p>
+          </div>
+          <button id="btn-close-privacy" class="btn-close" type="button" aria-label="Close comparison">Hide</button>
+        </div>
+        <div class="compare-grid">
+          <div class="compare-side">
+            <strong id="cmp-app-a">Clinical EHR &amp; Chart Portal</strong>
+            <div class="cmp-row"><span>Portal sees pairwise ID</span><code id="cmp-sub-a">—</code></div>
+            <div class="cmp-row"><span>IdP sees blinded RP</span><code id="cmp-pid-a">—</code></div>
+            <div class="cmp-row"><span>Raw telemetry shared</span><span>Never (SD-JWT risk_cleared only)</span></div>
+          </div>
+          <div class="compare-side">
+            <strong id="cmp-app-b">Faculty &amp; Institutional Operations Portal</strong>
+            <div class="cmp-row"><span>Portal sees pairwise ID</span><code id="cmp-sub-b">—</code></div>
+            <div class="cmp-row"><span>IdP sees blinded RP</span><code id="cmp-pid-b">—</code></div>
+            <div class="cmp-row"><span>Raw telemetry shared</span><span>Never (SD-JWT risk_cleared only)</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Below the Fold: Crisp Porcelain Editorial Band -->
+  <main class="porcelain-band">
+    <div class="shell">
+      <!-- 128-Bit HE Standard Proof -->
+      <section class="ed-section" id="standard">
+        <div class="ed-head">
+          <h2>HIPAA, DEA EPCS &amp; 128-bit Homomorphic Encryption compliance</h2>
+          <p id="std-note">
+            Parameters are read live from OpenFHE v1.6.1 and verified against HomomorphicEncryption.org 128-bit ceilings, HIPAA 45 CFR 164.312(d) person/entity authentication, and Zero-Trust clinical risk governance.
+          </p>
+        </div>
+        <div id="he-table-wrap" class="table-wrap"></div>
+        <p class="zone-foot" style="margin-top:12px">
+          <strong>Lattice-attack defense &amp; cryptographic diversity:</strong> Depth-1 evaluation uses dense <code>UNIFORM_TERNARY</code> secrets with <code>log₂ Q = 110 ≤ 411</code> bits (301-bit quantum headroom; practically unaffected by BKZ, sparse-secret ML attacks like SALSA, and Nov 2026 galactic quantum structured-lattice results per CIRG), Verify-Before-Decrypt blocks <code>IND-CPAᴰ</code> probing, and HAL <code>CF13</code> login integrity rests on finite-field algebra + <code>AES-256-CTR</code>/<code>HMAC-SHA256</code> rather than RLWE or RSA/ECC. Outer <code>ES256</code> tokens are prioritized for <code>ML-DSA-65</code> / hash-based <code>SLH-DSA</code> migration. <a href="/overview#lattice-risks" class="nav-link nav-guide">Read full explanation →</a>
+        </p>
+      </section>
+
+      <!-- Enroll a New Clinician / Faculty Member -->
+      <section class="ed-section" id="enroll">
+        <div class="enroll-split">
+          <div class="ed-head">
+            <h2>Enroll a clinician or faculty member</h2>
+            <p>
+              Generates a fresh 8-signal normal shift baseline, an OpenFHE CKKS keypair, and a hardened HAL key directly in the live engine.
+            </p>
+          </div>
+          <div class="enroll-controls">
+            <div class="enroll-inputs">
+              <input id="inp-new-uid" type="text" placeholder="Clinician ID (e.g. dr.kim)" aria-label="New user ID" />
+              <input id="inp-new-name" type="text" placeholder="Name (e.g. Dr. Grace Kim)" aria-label="Display name" />
+              <button id="btn-do-enroll" class="btn-ink" type="button">Enroll clinician</button>
+            </div>
+            <p id="enroll-feedback" class="enroll-feedback"></p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Cryptographic Inspector -->
+      <section class="ed-section" id="inspector">
+        <div class="insp-bar">
+          <h2>Cryptographic inspector</h2>
+          <div class="insp-actions">
+            <div class="insp-tabs" role="tablist" aria-label="Cryptographic payload tabs">
+              <button class="insp-tab active" data-tab="tab-sso" type="button">OIDC &amp; DPoP</button>
+              <button class="insp-tab" data-tab="tab-sdjwt" type="button">SD-JWT claim</button>
+              <button class="insp-tab" data-tab="tab-crypto" type="button">OpenFHE + HAL</button>
+              <button class="insp-tab" data-tab="tab-audit" type="button">Session history</button>
+            </div>
+            <button id="btn-copy-json" class="btn-copy" type="button">Copy JSON</button>
+          </div>
+        </div>
+
+        <div class="insp-pane active" id="tab-sso">
+          <pre id="json-sso" class="code-sheet">Waiting for execution...</pre>
+        </div>
+        <div class="insp-pane" id="tab-sdjwt">
+          <pre id="json-sdjwt" class="code-sheet">Waiting for execution...</pre>
+        </div>
+        <div class="insp-pane" id="tab-crypto">
+          <pre id="json-crypto" class="code-sheet">Waiting for execution...</pre>
+        </div>
+        <div class="insp-pane" id="tab-audit">
+          <div class="table-wrap">
+            <table class="ed-table">
+              <thead>
+                <tr>
+                  <th>Clinician</th>
+                  <th>Portal</th>
+                  <th>Pairwise subject</th>
+                  <th>Attack</th>
+                  <th>HAL proof</th>
+                  <th>Decrypt</th>
+                  <th>Outcome</th>
+                </tr>
+              </thead>
+              <tbody id="audit-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+# Fast incremental image for webapp-only updates:
+# Reuses a prebuilt OpenFHE v1.6.1 + Hardened HAL CF13 (libckks_hal.so) runtime image
+# built from ./Dockerfile so UI/Python updates rebuild in ~30 seconds.
+ARG BASE_IMAGE=ckks-hal-sso:base
+FROM ${BASE_IMAGE}
+
+COPY webapp /app/webapp
+WORKDIR /app/webapp

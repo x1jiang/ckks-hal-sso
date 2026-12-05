@@ -1,0 +1,74 @@
+# Healthcare CKKS-HAL-SSO Protocol Specification (v1.3)
+
+## 1. Clinical Motivation & Roaming Workstation Architecture
+
+Academic health centers and hospital systems operate interconnected clinical and research portals — **Clinical EHR & Chart Portals**, **Controlled-Substance Ordering (EPCS)**, **REDCap & OMOP Research Cohorts**, and **Faculty & Institutional Operations Portals** — under enterprise single sign-on (SSO). Continuous Zero-Trust Adaptive SSO evaluates every login against eight non-biometric contextual signals (hospital/ward Wi-Fi, active shift roster, managed device posture, physical badge tap, chart-access velocity, campus geofence, clinical hours, hardware key health).
+
+In a hospital where clinicians roam across shared bedside terminals, workstations on wheels, and clinic rooms, storing long-term behavioral baselines on every endpoint is operationally impractical. Conversely, delegating continuous risk scoring to an external cloud IAM/UEBA vendor creates **three severe healthcare risks**:
+
+1. **Clinician & Operational Surveillance Risk:** Sending plaintext ward locations, shift times, and chart-access cadence to a third-party cloud vendor exposes hospital staffing patterns, clinical workflow metadata, and potential insider/HIPAA exposure surfaces.
+2. **Compromised Risk Engine Forgery (EPCS / Bulk ePHI Breach):** If an attacker compromises the cloud risk evaluator, they can return a forged `risk = 0.00` score for a stolen credential — silently bypassing step-up MFA for controlled-substance prescribing or bulk EHR chart extraction — or inject malformed ciphertexts to exploit `IND-CPA^D` key-recovery attacks against CKKS.
+3. **Cross-Portal Tracking & Credential Replay:** Standard OIDC lets the identity provider (IdP) observe every portal a clinician or researcher opens, and lets relying parties correlate activity across clinical and institutional applications via a shared `sub`.
+
+**Healthcare CKKS-HAL-SSO** addresses all three with post-quantum encrypted evaluation and algebraic integrity verification:
+
+- **OpenFHE v1.6.1 `CKKSRNS` (BSD-2-Clause):** Evaluates encrypted 8-signal clinical context risk scoring (`squared_diff` risk deviation or `dot_product` weighted trust) at $\ge 128$-bit quantum security ($N = 16384$, $\log_2 Q = 110 \le 411$). The clinician's encrypted baseline `ct_base` is stored centrally in the cloud risk store, while the clinician's smartcard or hardware passkey holds only compact cryptographic keys.
+- **Hardened HAL `CF13` (MIT):** Verifies the algebraic integrity of **all three degree-2 ciphertext polynomials `(c0, c1, c2)`** across `16,384 slots × 2 RNS limbs × 3 parallel keys × 3 polynomials = 294,912` polynomial-coefficient MAC checks (`147`-bit post-quantum soundness) **before** `OpenFHE::Decrypt` is ever invoked.
+- **OAuth 2.1 + FAPI 2.0 + RFC 9449 DPoP + Oblivious P-256 UPPRESSO + SD-JWT (RFC 9901):** Hardware-binds every request to the workstation's ES256 DPoP key, blinds the target portal from the IdP using NIST P-256 oblivious scalar multiplication (`P_blind = r · H(rp_id)` so the IdP never receives plaintext `rp_id`), derives unlinkable deterministic pairwise subjects (`sub_pair = unblind(k_uid · P_blind)`), and discloses only `{"clinical_risk_cleared": true}` to the portal.
+
+### Trust Boundary & Architectural Scope
+
+- **Active Defense Against Malicious Cloud + Honest-but-Curious IdP:** The cloud risk engine is modeled as actively malicious (arbitrary ciphertext modification, forged zero-risk scores, cross-session replay, `IND-CPA^D` probing). The IdP is modeled as honest-but-curious (cannot read `x`, `b`, risk score, or plaintext `rp_id`).
+- **Hardware-Attested Workstation Client:** The clinician's managed workstation (with FIDO2/TPM hardware attestation and smartcard/passkey key storage) holds `sk_CKKS` and `sk_HAL`, enforces `HAL.Verify` locally, decrypts the verified ciphertext, and asserts the threshold check alongside a hardware-bound DPoP proof before the IdP signs the minimal-disclosure SD-JWT. Protecting against a fully compromised (malicious) client workstation that lies about its own local decryption is an orthogonal extension requiring a hospital-hosted confidential policy enclave or 2-party threshold CKKS decryption.
+- **Eight-Slot Post-Decryption Aggregation (Mode A):** To eliminate rotation key-switching noise and preserve exact algebraic compatibility with degree-2 HAL `CF13`, the cloud performs elementwise `(x_i - b_i)^2 / 8` (or `x_i b_i / 8`) across slots `0..7` and returns the encrypted vector; the workstation decrypts all 8 verified slots and sums them locally. This is compatible with clinician-owned baselines; if an institution requires keeping baseline weights secret from the workstation itself, an inner-product rotation-and-sum or threshold-decryption variant should be used.
+
+---
+
+## 2. Tangible 8-Signal Clinical Context Vector
+
+Each enrolled clinician or faculty member stores an encrypted normal-shift baseline $\mathbf{b} \in [0, 1]^8$ in the cloud IAM store (never in plaintext). At login, the roaming workstation collects the live context vector $\mathbf{x} \in [0, 1]^8$:
+
+| Index | Signal Key | Clinical Context Meaning | Normal Shift (`~95%`) | Stolen Account (`~10%`) |
+|---|---|---|---|---|
+| 0 | `ward_wifi` | Hospital / ward Wi-Fi VLAN match | Verified clinical VLAN | Unknown external IP |
+| 1 | `shift_schedule` | Active clinical shift roster match | On-duty shift | Off-shift (3 AM) |
+| 2 | `device_posture` | Managed MDM & disk encryption posture | Managed workstation | Unmanaged personal host |
+| 3 | `badge_proximity` | Physical PIV / NFC badge tap proximity | Badge present | No physical badge |
+| 4 | `chart_velocity` | Normal patient chart-lookup pace | Routine rounding | Bulk chart-scraping spike |
+| 5 | `geo_campus` | Campus / clinic building geofence | Expected clinic site | Out-of-region login |
+| 6 | `time_window` | Expected clinical / academic hours | Normal care window | Unusual hour drift |
+| 7 | `session_hygiene` | Hardware DPoP & TLS session health | Hardware-bound DPoP | Suspicious proxy |
+
+Both $\mathbf{b}$ and $\mathbf{x}$ are scaled by $1/\sqrt{8}$ prior to CKKS encoding so that:
+- **Risk Deviation (`squared_diff`):** $\text{Risk}(\mathbf{x}, \mathbf{b}) = \frac{1}{8}\sum_{i=0}^{7}(x_i - b_i)^2 \in [0, 1]$ (lower is safer; e.g., $\le 0.15$).
+- **Weighted Trust (`dot_product`):** $\text{Trust}(\mathbf{x}, \mathbf{b}) = \frac{1}{8}\sum_{i=0}^{7} x_i b_i \in [0, 1]$ (higher is safer; e.g., $\ge 0.70$).
+
+---
+
+## 3. Five-Step Execution & Oblivious UPPRESSO Flow
+
+1. **Step 1 — Encrypt Context on Roaming Clinical Workstation:**
+   - Workstation scales the 8 live signals by $1/\sqrt{8}$, encrypts into a 128-bit OpenFHE `CKKSRNS` ciphertext (`FIXEDMANUAL`), and computes a hardened HAL `CF13` tag bound to the session dataset ID $D_{\text{session}}$.
+2. **Step 2 — Privacy-Preserving SSO Token (OAuth 2.1 + DPoP + Oblivious P-256 UPPRESSO):**
+   - PKCE `S256` and sender-constrained RFC 9449 `ES256` DPoP (`jkt`, `ath`, `htm`, `htu`, single-use `jti`) are verified fail-closed before touching OpenFHE.
+   - **Oblivious P-256 UPPRESSO:** Client hashes the target relying party onto NIST P-256 ($G_{\mathrm{RP}} = \mathrm{HashToP256}(\mathrm{rp\_id})$), samples fresh random scalar $r \in \mathbb{Z}_n^*$, and transmits **only** the blinded point $P_{\mathrm{blind}} = r \cdot G_{\mathrm{RP}}$ (`PID_RP`) to the IdP.
+   - The IdP never receives plaintext `rp_id`. It computes $Q_{\mathrm{blind}} = k_{\mathrm{uid}} \cdot P_{\mathrm{blind}}$ (`sub_blind`) and signs the access token and SD-JWT over `"aud": pid_rp` and `"sub": sub_blind`.
+   - The client unblinds $Q_{\mathrm{unblind}} = r^{-1} \cdot Q_{\mathrm{blind}} = k_{\mathrm{uid}} \cdot G_{\mathrm{RP}}$ to recover a deterministic, portal-specific `sub_pair`, and opens `(rp_id, r)` directly to the Relying Party (`r · H(rp_id) == PID_RP`).
+   - Session binding: $D_{\text{session}} = \text{SHA-256}(\text{tenant} \parallel \text{PID\_RP} \parallel \text{jti} \parallel \text{circuit\_hash})$.
+3. **Step 3 — Blind Cloud Risk Scoring:**
+   - The untrusted cloud risk engine runs `EvalSub` + `EvalMultNoRelin` (or `EvalMultNoRelin`) on degree-1 RNS ciphertexts to produce a degree-2 ciphertext `(c0, c1, c2)` plus its homomorphically evaluated HAL `CF13` proof — seeing only pseudorandom RNS polynomials.
+4. **Step 4 — Constant-Time HAL Verify-Before-Decrypt Gate:**
+   - The workstation verifies all `16,384 × 2 × 3 × 3 = 294,912` polynomial-coefficient MAC checks across `(c0, c1, c2)` against $D_{\text{session}}$ in constant time. Any 1-bit flip in `c0`, `c1`, or `c2`, forged `risk = 0.00`, cross-session replay, or tag tamper aborts immediately with `decrypt_invoked = false`.
+5. **Step 5 — Decrypt Verified Slots, Sum Locally & Unlock Portal:**
+   - Only after `HAL.Verify == true` does `OpenFHE::Decrypt` run (CKKS error $< 5 \times 10^{-7}$). The workstation sums the 8 verified slots locally; if within policy threshold, it presents the minimal-disclosure RFC 9901 SD-JWT (`clinical_risk_cleared: true`, HIPAA `45 CFR 164.312(d)`) and UPPRESSO opening `(rp_id, r)` to the target portal.
+
+---
+
+## 4. Compliance & Parameter Summary
+
+| Control | Active Implementation | Standard / Regulatory Mapping |
+|---|---|---|
+| RLWE Security | OpenFHE v1.6.1 `CKKSRNS`, $N=16384$, $\log_2 Q = 110$ (`UNIFORM_TERNARY`) | HomomorphicEncryption.org 128-bit Quantum ($\le 411$ bits; 301-bit margin) |
+| Ciphertext Integrity | Hardened HAL `CF13` ($t=3$ parallel RNS keys, `294,912` checks across `(c0,c1,c2)`, $147$-bit PQ soundness) | Verify-Before-Decrypt (stops forgery & `IND-CPA^D` key recovery) |
+| Token Binding | OAuth 2.1 + PKCE `S256` + RFC 9449 `ES256` DPoP | FAPI 2.0 / NIST SP 800-63B sender-constrained tokens (outer ECC queued for `ML-DSA-65`/`SLH-DSA`) |
+| Healthcare Privacy | Encrypted clinical context + Oblivious P-256 UPPRESSO `PID_RP` + SD-JWT | HIPAA `45 CFR 164.312(d)`, DEA EPCS step-up governance, zero staff surveillance |

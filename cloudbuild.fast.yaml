@@ -1,0 +1,17 @@
+# Fast incremental Cloud Build config for webapp-only updates.
+# Pass substitutions on the CLI, e.g.:
+#   gcloud builds submit --config cloudbuild.fast.yaml \
+#     --substitutions=_BASE_IMAGE="REGION-docker.pkg.dev/PROJECT/REPO/ckks-hal-sso:base",_TARGET_IMAGE="REGION-docker.pkg.dev/PROJECT/REPO/ckks-hal-sso:latest"
+steps:
+  - name: "gcr.io/cloud-builders/docker"
+    args:
+      - "build"
+      - "-f"
+      - "Dockerfile.fast"
+      - "--build-arg"
+      - "BASE_IMAGE=${_BASE_IMAGE}"
+      - "-t"
+      - "${_TARGET_IMAGE}"
+      - "."
+images:
+  - "${_TARGET_IMAGE}"
