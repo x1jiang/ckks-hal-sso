@@ -1011,3 +1011,83 @@ def test_workstation_keystore_aes256gcm_seal_reload_and_tamper_defense(tmp_path)
     env_path.write_text(json.dumps(env_doc), encoding="utf-8")
     with pytest.raises(InvalidTag):
         ks2.load_or_create_signing_keys()
+
+
+def test_portal_policy_threshold_binding_and_attestation_claims():
+    """Verify /oauth2/authorize enforces server-side portal policy ceilings (e.g. EPCS <= 0.10) and binds session dataset IDs."""
+    import hashlib
+    import secrets
+    import sys
+    from pathlib import Path
+
+    from sso_protocol import b64url_encode
+
+    code_verifier = b64url_encode(secrets.token_bytes(32))
+    code_challenge = b64url_encode(hashlib.sha256(code_verifier.encode("ascii")).digest())
+
+    # 1. Attempting to authorize EPCS (ceiling <= 0.10) with a looser EHR threshold (0.15) is rejected server-side (403)
+    loose_epcs = client.post(
+        "/oauth2/authorize",
+        json={
+            "client_id": "epcs-portal",
+            "redirect_uri": "http://127.0.0.1:8787/callback",
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+            "user_id": "dr.chen",
+            "probe_scenario": "remote_consult",
+            "threshold": 0.15,
+        },
+    )
+    assert loose_epcs.status_code == 403
+    assert "exceeds portal policy ceiling" in loose_epcs.json()["detail"]
+
+    # 2. Omitting threshold on EPCS automatically applies 0.10 -> remote_consult (0.1055) triggers step-up MFA (403)
+    auto_epcs = client.post(
+        "/oauth2/authorize",
+        json={
+            "client_id": "epcs-portal",
+            "redirect_uri": "http://127.0.0.1:8787/callback",
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+            "user_id": "dr.chen",
+            "probe_scenario": "remote_consult",
+        },
+    )
+    assert auto_epcs.status_code == 403
+
+    # 3. Same remote_consult (0.1055) on EHR (ceiling <= 0.15) passes cleanly (200)
+    auto_ehr = client.post(
+        "/oauth2/authorize",
+        json={
+            "client_id": "ehr-portal",
+            "redirect_uri": "http://127.0.0.1:8787/callback",
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+            "user_id": "dr.chen",
+            "probe_scenario": "remote_consult",
+        },
+    )
+    assert auto_ehr.status_code == 200
+    assert auto_ehr.json()["clinical_risk_cleared"] is True
+
+    # 4. Wire-split WorkstationAgent cannot bypass EPCS <= 0.10 ceiling by passing threshold=0.25
+    repo_root = Path(__file__).resolve().parent.parent
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    from app import orchestrator
+    from client_agent.agent import DEFAULT_NORMAL_BASELINE, WorkstationAgent
+
+    agent = WorkstationAgent(engine=orchestrator.engine, init_engine=False)
+    agent.enroll(user_id="epcs.bind.doc", baseline_signals=DEFAULT_NORMAL_BASELINE, cloud_client=client)
+    ws_loose = agent.run_wire_split_oidc_login(
+        user_id="epcs.bind.doc",
+        rp_id="epcs.healthcenter.example",
+        client_id="epcs-portal",
+        redirect_uri="http://127.0.0.1:8787/callback",
+        probe_signals=[0.52, 0.95, 0.35, 0.70, 0.92],
+        cloud_client=client,
+        idp_client=client,
+        threshold=0.25,
+    )
+    assert ws_loose["oidc_token_issued"] is False
+    assert "exceeds portal policy ceiling" in ws_loose["oidc_authorize"]["detail"]

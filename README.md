@@ -64,7 +64,7 @@ ckks_hal_sso/
 │   ├── oidc_provider.py           # OAuth 2.1/OIDC Discovery, JWKS, PKCE S256, DPoP, Shadow Mode, /api/cloud/*
 │   ├── cloud_eval_app.py          # Standalone zero-key blind cloud evaluator (ZERO secret keys in RAM)
 │   ├── sso_protocol.py            # OAuth 2.1, PKCE S256, ES256 & ML-DSA-65 DPoP/SD-JWT, CKWB binary codec, UPPRESSO
-│   ├── test_webapp.py             # 21 end-to-end API, tamper, OIDC, ML-DSA-65, CKWB binary, keystore & policy tests
+│   ├── test_webapp.py             # 22 end-to-end API, tamper, OIDC, ML-DSA-65, CKWB binary, keystore & policy tests
 │   ├── bench_jamia_paper.py       # Reproducible benchmark & adversarial evaluation suite
 │   └── static/                    # Interactive workbench (index.html) and simplified guide (overview.html)
 ├── client_agent/
@@ -107,7 +107,7 @@ python client_agent/agent.py demo --live-signals --sig-alg ML-DSA-65 --wire-form
   --idp-url http://127.0.0.1:8080
 ```
 
-### 3. Native C++ (`15/15`) & Python (`21/21`) Tests
+### 3. Native C++ (`15/15`) & Python (`22/22`) Tests
 ```bash
 cmake -S engine -B engine/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/path/to/openfhe-install
 cmake --build engine/build

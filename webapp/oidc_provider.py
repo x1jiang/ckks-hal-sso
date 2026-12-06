@@ -116,10 +116,21 @@ DEFAULT_OIDC_CLIENTS: dict[str, dict[str, Any]] = {
         "default_enforcement_mode": None,
     },
     "ehr-portal": {
-        "client_name": "Clinical EHR & EPCS Portal",
+        "client_name": "Clinical EHR & Chart Portal",
         "rp_id": "ehr.healthcenter.example",
         "redirect_uris": [
             "https://ehr.healthcenter.example/oidc/callback",
+            "http://127.0.0.1:8787/callback",
+            "http://localhost:8787/callback",
+        ],
+        "require_pkce": True,
+        "default_enforcement_mode": None,
+    },
+    "epcs-portal": {
+        "client_name": "Controlled-Substance Ordering (EPCS)",
+        "rp_id": "epcs.healthcenter.example",
+        "redirect_uris": [
+            "https://epcs.healthcenter.example/oidc/callback",
             "http://127.0.0.1:8787/callback",
             "http://localhost:8787/callback",
         ],
@@ -174,7 +185,7 @@ class OidcAuthorizeRequest(BaseModel):
         "tamper_tag",
         "forged_dpop",
     ] = "none"
-    threshold: float = 0.15
+    threshold: float | None = None
     signature_alg: Literal["ES256", "ML-DSA-65"] = "ES256"
     enforcement_mode: Literal["enforce", "shadow"] | None = None
     # Optional Phase B signed workstation attestation JWT (typ="ckks-hal-attest+jwt", ES256 or ML-DSA-65 DPoP-key bound)
@@ -247,6 +258,8 @@ class OidcAndCloudState:
                         "name": cfg.get("client_name", cid),
                         "scope": "openid proof:zero_trust_risk proof:hipaa_ephi",
                         "category": "OIDC Federated Relying Party",
+                        "default_risk_threshold": 0.15,
+                        "default_trust_threshold": 0.70,
                     }
 
     def prune_expired_locked(self, now: int) -> None:
@@ -500,6 +513,24 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
             )
         effective_mode = req.enforcement_mode or server_mode
 
+        # Enforce server-side portal risk/trust policy ceiling so a caller or workstation
+        # cannot request an EPCS authorization code using a looser EHR threshold.
+        rp_meta = orchestrator.relying_parties.get(cfg["rp_id"], {})
+        policy_max_risk = float(rp_meta.get("default_risk_threshold", 0.15))
+        policy_min_trust = float(rp_meta.get("default_trust_threshold", 0.70))
+        default_portal_thresh = policy_max_risk if req.circuit_mode == "squared_diff" else policy_min_trust
+        effective_threshold = float(req.threshold) if req.threshold is not None else default_portal_thresh
+        if req.circuit_mode == "squared_diff" and effective_threshold > policy_max_risk + 1e-9:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Requested risk threshold ({effective_threshold}) exceeds portal policy ceiling ({policy_max_risk}) for {cfg['rp_id']}",
+            )
+        if req.circuit_mode == "dot_product" and effective_threshold < policy_min_trust - 1e-9:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Requested trust threshold ({effective_threshold}) is below portal policy floor ({policy_min_trust}) for {cfg['rp_id']}",
+            )
+
         alg_used, kid_used, idp_priv_used = orchestrator.idp_signing_material(req.signature_alg)
 
         # Support either Phase B signed workstation attestation JWT OR integrated single-host evaluation
@@ -525,6 +556,23 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
                 raise HTTPException(status_code=401, detail="Workstation attestation uppresso_pid_rp mismatch")
             if req.uppresso_sub_blind and att_pl.get("uppresso_sub_blind") != req.uppresso_sub_blind:
                 raise HTTPException(status_code=401, detail="Workstation attestation uppresso_sub_blind mismatch")
+            att_circ = att_pl.get("circuit_mode")
+            if att_circ is not None and att_circ != req.circuit_mode:
+                raise HTTPException(status_code=401, detail="Workstation attestation circuit_mode mismatch")
+            if not str(att_pl.get("dataset_id_session") or "").strip():
+                raise HTTPException(status_code=401, detail="Workstation attestation missing dataset_id_session binding")
+            if "threshold" in att_pl and att_pl["threshold"] is not None:
+                att_thresh = float(att_pl["threshold"])
+                if req.circuit_mode == "squared_diff" and att_thresh > policy_max_risk + 1e-9:
+                    raise HTTPException(
+                        status_code=403,
+                        detail=f"Attested workstation threshold ({att_thresh}) exceeds portal policy ceiling ({policy_max_risk})",
+                    )
+                if req.circuit_mode == "dot_product" and att_thresh < policy_min_trust - 1e-9:
+                    raise HTTPException(
+                        status_code=403,
+                        detail=f"Attested workstation threshold ({att_thresh}) is below portal policy floor ({policy_min_trust})",
+                    )
             now_att = int(time.time())
             with orchestrator._lock:
                 if not orchestrator._record_and_check_dpop_jti(f"att:{att_pl.get('jti', '')}", now_att):
@@ -581,7 +629,7 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
                 context_signals=req.context_signals,
                 circuit_mode=req.circuit_mode,
                 tamper_mode=req.tamper_mode,
-                threshold=req.threshold,
+                threshold=effective_threshold,
                 signature_alg=req.signature_alg,
             )
             crypto = res.get("crypto") or {}

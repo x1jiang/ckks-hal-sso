@@ -10,7 +10,7 @@ This guide walks you through testing **CKKS-HAL-SSO** from zero-install live API
 2. [Test 2: One-Command Docker Build & Self-Test](#test-2-one-command-docker-build--self-test)
 3. [Test 3: Plug-and-Play OIDC Provider & Shadow Mode (No Lockout Pilot)](#test-3-plug-and-play-oidc-provider--shadow-mode-no-lockout-pilot)
 4. [Test 4: True 3-Process Zero-Trust Wire Split (Keys Stay on Workstation)](#test-4-true-3-process-zero-trust-wire-split-keys-stay-on-workstation)
-5. [Test 5: Native C++ (`15/15`) & Python (`21/21`) Test Suites](#test-5-native-c-1515--python-2121-test-suites)
+5. [Test 5: Native C++ (`15/15`) & Python (`22/22`) Test Suites](#test-5-native-c-1515--python-2222-test-suites)
 6. [Test 6: Connecting Existing Hospital / Research SSO (Entra ID, Keycloak, REDCap)](#test-6-connecting-existing-hospital--research-sso-entra-id-keycloak-redcap)
 
 ---
@@ -240,7 +240,7 @@ curl -s http://127.0.0.1:8081/api/cloud/status | python3 -m json.tool
 
 ---
 
-## Test 5: Native C++ (`15/15`) & Python (`21/21`) Test Suites
+## Test 5: Native C++ (`15/15`) & Python (`22/22`) Test Suites
 
 ### Step 5.1: Build & Run All 15 C++ Security Tests
 ```bash
@@ -255,14 +255,14 @@ You should see:
 ALL 15 C++ OPENFHE-CKKS + HARDENED HAL + WIRE-SPLIT SECURITY TESTS PASSED!
 ```
 
-### Step 5.2: Run All 21 Python Integration Tests & Live OS Signal Collector
+### Step 5.2: Run All 22 Python Integration Tests & Live OS Signal Collector
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r webapp/requirements.txt pytest httpx
 cd webapp && ../.venv/bin/pytest -v test_webapp.py
 cd .. && .venv/bin/python client_agent/agent.py collect
 ```
-You should see **`21 passed`**, covering:
+You should see **`22 passed`**, covering:
 - 128-bit PQ OpenFHE parameters & numerical fidelity
 - Honest normal-shift, remote-consult, and stolen-account scoring
 - All tamper modes (`bitflip_ciphertext` / `c₀`, `bitflip_c1`, `bitflip_c2`, `forge_score_zero`, `replay_session`, `tamper_tag`, `forged_dpop`)

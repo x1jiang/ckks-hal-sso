@@ -85,6 +85,7 @@ class WorkstationAgent:
         self.dpop_jwk = ec_public_key_to_jwk(self.dpop_pub)
         self.dpop_mldsa_pub = self.dpop_mldsa_priv.public_key()
         self.dpop_mldsa_jwk = mldsa_public_key_to_jwk(self.dpop_mldsa_pub)
+        self.enrolled_datasets: dict[str, str] = {}
 
     def _dpop_material(
         self, signature_alg: str
@@ -111,6 +112,7 @@ class WorkstationAgent:
         local_enr = self.engine.client_enroll_wire(user_id, d_enroll, scaled)
         if not local_enr.get("ok"):
             raise RuntimeError(local_enr.get("error", "Local workstation enroll failed"))
+        self.enrolled_datasets[user_id] = d_enroll
 
         json_payload_bytes = len(
             json.dumps(
@@ -184,7 +186,7 @@ class WorkstationAgent:
         idp_client: httpx.Client,
         circuit_mode: str = "squared_diff",
         tamper_mode: str = "none",
-        threshold: float = 0.15,
+        threshold: float | None = None,
         enforcement_mode: str | None = None,
         signature_alg: Literal["ES256", "ML-DSA-65"] = "ES256",
         wire_format: Literal["binary", "json_b64"] = "binary",
@@ -198,6 +200,13 @@ class WorkstationAgent:
         """
         t_all0 = time.perf_counter()
         sig_alg, dpop_priv_key, dpop_jwk_obj = self._dpop_material(signature_alg)
+        if threshold is None:
+            if circuit_mode == "dot_product":
+                eff_threshold = 0.78 if (rp_id.startswith("epcs") or client_id == "epcs-portal") else 0.70
+            else:
+                eff_threshold = 0.10 if (rp_id.startswith("epcs") or client_id == "epcs-portal") else 0.15
+        else:
+            eff_threshold = float(threshold)
 
         # Step 1: Oblivious NIST P-256 UPPRESSO blinding (IdP never receives rp_id)
         g_rp = p256_hash_to_point(rp_id)
@@ -302,7 +311,7 @@ class WorkstationAgent:
             user_id=user_id,
             dataset_id_session=d_session,
             circuit_mode=circuit_mode,
-            threshold=threshold,
+            threshold=eff_threshold,
             ct_out_b64=cloud_eval["ct_out_b64"],
             tag_out_b64=cloud_eval["tag_out_b64"],
         )
@@ -335,6 +344,10 @@ class WorkstationAgent:
                 "code_challenge": code_challenge,
                 "uppresso_pid_rp": up_data["uppresso_pid_rp"],
                 "uppresso_sub_blind": up_data["sub_blind"],
+                "dataset_id_enrolled": self.enrolled_datasets.get(user_id, ""),
+                "dataset_id_session": d_session,
+                "circuit_mode": circuit_mode,
+                "threshold": eff_threshold,
                 "hal_verified": ver["hal_verified"],
                 "decrypt_invoked": ver["decrypt_invoked"],
                 "auth_granted": ver["auth_granted"],
@@ -355,7 +368,7 @@ class WorkstationAgent:
             "code_challenge_method": "S256",
             "user_id": user_id,
             "circuit_mode": circuit_mode,
-            "threshold": threshold,
+            "threshold": eff_threshold,
             "enforcement_mode": enforcement_mode,
             "signature_alg": sig_alg,
             "uppresso_pid_rp": up_data["uppresso_pid_rp"],
