@@ -207,9 +207,17 @@ def test_forged_dpop_token_fails_closed_before_openfhe():
 
 
 def test_jwt_and_jwk_strict_validation():
+    import json
+    from sso_protocol import b64url_encode
+
     priv = ec.generate_private_key(ec.SECP256R1())
     pub = priv.public_key()
-    bad_alg_tok = sign_es256_jwt({"alg": "none", "typ": "at+jwt"}, {"sub": "a"}, priv)
+    with pytest.raises(ValueError, match="alg"):
+        sign_es256_jwt({"alg": "none", "typ": "at+jwt"}, {"sub": "a"}, priv)
+    # Also verify that a manually crafted alg=none token is rejected by verify_es256_jwt
+    h_none = b64url_encode(json.dumps({"alg": "none", "typ": "at+jwt"}).encode())
+    p_none = b64url_encode(json.dumps({"sub": "a"}).encode())
+    bad_alg_tok = f"{h_none}.{p_none}."
     ok, _, _, msg = verify_es256_jwt(bad_alg_tok, pub, expected_typ="at+jwt")
     assert not ok and "alg" in msg.lower()
 
@@ -1091,3 +1099,83 @@ def test_portal_policy_threshold_binding_and_attestation_claims():
     )
     assert ws_loose["oidc_token_issued"] is False
     assert "exceeds portal policy ceiling" in ws_loose["oidc_authorize"]["detail"]
+
+
+def test_v122_security_hardening_regressions(tmp_path):
+    """Regression tests for v1.2.2 code-review security and reliability fixes."""
+    import hashlib
+    import secrets
+    import sys
+    import time
+    from pathlib import Path
+
+    import pytest
+    from cryptography.hazmat.primitives.asymmetric import ec, mldsa
+    from sso_protocol import MAX_CKWB_FRAME_BYTES, b64url_encode, ec_public_key_to_jwk, sign_jwt
+
+    repo_root = Path(__file__).resolve().parent.parent
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    from client_agent.keystore import WorkstationKeyStore
+
+    # 1. Keystore rejects path traversal and invalid characters in account name
+    for bad_acct in ("../../tmp/evil", "../escape", "a/b", "a\\b", "..", "", "bad space"):
+        with pytest.raises(ValueError, match="Invalid keystore account name"):
+            WorkstationKeyStore(vault_dir=tmp_path, account=bad_acct, prefer_os_keychain=False)
+
+    # 2. sign_jwt rejects alg='none' for ML-DSA-65 and mismatched alg for ES256
+    pq_priv = mldsa.MLDSA65PrivateKey.generate()
+    with pytest.raises(ValueError, match="Key/header alg mismatch"):
+        sign_jwt({"alg": "none", "typ": "JWT"}, {"sub": "dr.chen"}, pq_priv)
+    ec_priv = ec.generate_private_key(ec.SECP256R1())
+    with pytest.raises(ValueError, match="Key/header alg mismatch"):
+        sign_jwt({"alg": "none", "typ": "JWT"}, {"sub": "dr.chen"}, ec_priv)
+
+    # 3. /oauth2/authorize rejects workstation attestation missing threshold or circuit_mode or using NaN
+    code_verifier = b64url_encode(secrets.token_bytes(32))
+    code_challenge = b64url_encode(hashlib.sha256(code_verifier.encode("ascii")).digest())
+    att_jwk = ec_public_key_to_jwk(ec_priv.public_key())
+
+    for bad_payload_overrides in (
+        {"threshold": None},
+        {"circuit_mode": None},
+        {"threshold": "not-a-number"},
+        {"threshold": -0.05},
+    ):
+        pl = {
+            "jti": secrets.token_hex(12),
+            "iat": int(time.time()),
+            "user_id": "dr.chen",
+            "code_challenge": code_challenge,
+            "dataset_id_session": "sess-test-1",
+            "circuit_mode": "squared_diff",
+            "threshold": 0.10,
+            "hal_verified": True,
+            "decrypt_invoked": True,
+            "auth_granted": True,
+        }
+        pl.update(bad_payload_overrides)
+        bad_att = sign_jwt({"alg": "ES256", "typ": "ckks-hal-attest+jwt", "jwk": att_jwk}, pl, ec_priv)
+        resp = client.post(
+            "/oauth2/authorize",
+            json={
+                "client_id": "epcs-portal",
+                "redirect_uri": "http://127.0.0.1:8787/callback",
+                "code_challenge": code_challenge,
+                "code_challenge_method": "S256",
+                "user_id": "dr.chen",
+                "agent_attestation_jwt": bad_att,
+            },
+        )
+        assert resp.status_code == 401, f"Expected 401 for {bad_payload_overrides}, got {resp.status_code}"
+
+    # 4. Bounded CKWB binary endpoint rejects oversized Content-Length upfront with 413
+    oversized = client.post(
+        "/api/cloud/enroll-bin",
+        headers={
+            "X-Ckks-User-Id": "dr.chen",
+            "Content-Length": str(MAX_CKWB_FRAME_BYTES + 1024),
+        },
+        content=b"CKWB",
+    )
+    assert oversized.status_code == 413

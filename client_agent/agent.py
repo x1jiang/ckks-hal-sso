@@ -499,7 +499,7 @@ def build_local_daemon_app(cloud_url: str, idp_url: str, use_keystore: bool = Fa
     from fastapi import FastAPI
     from pydantic import BaseModel, Field
 
-    daemon = FastAPI(title="CKKS-HAL-SSO Workstation Agent (Localhost)", version="1.2.0")
+    daemon = FastAPI(title="CKKS-HAL-SSO Workstation Agent (Localhost)", version="1.2.2")
     ks = WorkstationKeyStore() if use_keystore else None
     agent = WorkstationAgent(quantum_security=True, keystore=ks)
     enrolled_users: set[str] = set()
@@ -514,7 +514,7 @@ def build_local_daemon_app(cloud_url: str, idp_url: str, use_keystore: bool = Fa
         force_reenroll: bool = False
         circuit_mode: str = "squared_diff"
         tamper_mode: str = "none"
-        threshold: float = 0.15
+        threshold: float | None = None
         enforcement_mode: str | None = None
         signature_alg: Literal["ES256", "ML-DSA-65"] = "ES256"
         wire_format: Literal["binary", "json_b64"] = "binary"

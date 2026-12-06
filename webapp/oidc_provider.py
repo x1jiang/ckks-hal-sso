@@ -26,6 +26,7 @@ import hashlib
 import html
 import json
 import logging
+import math
 import os
 import secrets
 import threading
@@ -39,6 +40,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from sso_protocol import (
     IDP_ISSUER,
+    MAX_CKWB_FRAME_BYTES,
     SUPPORTED_SIG_ALGS,
     CkksHalSsoOrchestrator,
     _P256_A,
@@ -48,20 +50,42 @@ from sso_protocol import (
     b64url_encode,
     ec_public_key_to_jwk,
     jwk_thumbprint,
-    jwk_to_ec_public_key,
     jwk_to_public_key,
     mldsa_public_key_to_jwk,
     p256_compress,
     pack_ckwb_frame,
-    sign_es256_jwt,
     sign_jwt,
     unpack_ckwb_frame,
-    verify_es256_jwt,
     verify_jwt,
 )
 
 logger = logging.getLogger("ckks_hal_sso.oidc")
 MAX_WIRE_B64_LEN = 12 * 1024 * 1024
+
+
+async def _read_bounded_body(request: Request, max_bytes: int = MAX_CKWB_FRAME_BYTES) -> bytes:
+    """Read HTTP request body with a hard byte ceiling to prevent unbounded RAM allocation."""
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > max_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"CKWB binary payload exceeds {max_bytes} byte limit",
+                )
+        except ValueError:
+            pass
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"CKWB binary payload exceeds {max_bytes} byte limit",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def _p256_decompress(compressed: bytes) -> tuple[int, int]:
@@ -520,6 +544,11 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
         policy_min_trust = float(rp_meta.get("default_trust_threshold", 0.70))
         default_portal_thresh = policy_max_risk if req.circuit_mode == "squared_diff" else policy_min_trust
         effective_threshold = float(req.threshold) if req.threshold is not None else default_portal_thresh
+        if not math.isfinite(effective_threshold) or effective_threshold <= 0.0:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Requested threshold must be a finite positive number (got {effective_threshold})",
+            )
         if req.circuit_mode == "squared_diff" and effective_threshold > policy_max_risk + 1e-9:
             raise HTTPException(
                 status_code=403,
@@ -557,22 +586,28 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
             if req.uppresso_sub_blind and att_pl.get("uppresso_sub_blind") != req.uppresso_sub_blind:
                 raise HTTPException(status_code=401, detail="Workstation attestation uppresso_sub_blind mismatch")
             att_circ = att_pl.get("circuit_mode")
-            if att_circ is not None and att_circ != req.circuit_mode:
-                raise HTTPException(status_code=401, detail="Workstation attestation circuit_mode mismatch")
+            if not isinstance(att_circ, str) or att_circ != req.circuit_mode:
+                raise HTTPException(status_code=401, detail="Workstation attestation missing or mismatched circuit_mode")
             if not str(att_pl.get("dataset_id_session") or "").strip():
                 raise HTTPException(status_code=401, detail="Workstation attestation missing dataset_id_session binding")
-            if "threshold" in att_pl and att_pl["threshold"] is not None:
+            if "threshold" not in att_pl or att_pl["threshold"] is None:
+                raise HTTPException(status_code=401, detail="Workstation attestation missing threshold binding")
+            try:
                 att_thresh = float(att_pl["threshold"])
-                if req.circuit_mode == "squared_diff" and att_thresh > policy_max_risk + 1e-9:
-                    raise HTTPException(
-                        status_code=403,
-                        detail=f"Attested workstation threshold ({att_thresh}) exceeds portal policy ceiling ({policy_max_risk})",
-                    )
-                if req.circuit_mode == "dot_product" and att_thresh < policy_min_trust - 1e-9:
-                    raise HTTPException(
-                        status_code=403,
-                        detail=f"Attested workstation threshold ({att_thresh}) is below portal policy floor ({policy_min_trust})",
-                    )
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=401, detail="Workstation attestation has invalid threshold") from exc
+            if not math.isfinite(att_thresh) or att_thresh <= 0.0:
+                raise HTTPException(status_code=401, detail="Workstation attestation threshold must be finite and positive")
+            if req.circuit_mode == "squared_diff" and att_thresh > policy_max_risk + 1e-9:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Attested workstation threshold ({att_thresh}) exceeds portal policy ceiling ({policy_max_risk})",
+                )
+            if req.circuit_mode == "dot_product" and att_thresh < policy_min_trust - 1e-9:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Attested workstation threshold ({att_thresh}) is below portal policy floor ({policy_min_trust})",
+                )
             now_att = int(time.time())
             with orchestrator._lock:
                 if not orchestrator._record_and_check_dpop_jti(f"att:{att_pl.get('jti', '')}", now_att):
@@ -1028,13 +1063,17 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
         x_user_id: str = Header(..., alias="X-Ckks-User-Id", min_length=1, max_length=64),
     ) -> dict[str, Any]:
         """Compact binary CKWB v1 enrollment endpoint (-25% wire bytes vs Base64 JSON)."""
-        raw_frame = await request.body()
+        raw_frame = await _read_bounded_body(request)
         try:
             ct_b64, tag_b64, stats = unpack_ckwb_frame(raw_frame)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=f"Malformed CKWB binary frame: {exc}") from exc
-        with orchestrator._lock:
-            res = orchestrator.engine.cloud_store_enrolled(x_user_id, ct_b64, tag_b64)
+
+        def _store_enrolled() -> dict[str, Any]:
+            with orchestrator._lock:
+                return orchestrator.engine.cloud_store_enrolled(x_user_id, ct_b64, tag_b64)
+
+        res = await asyncio.to_thread(_store_enrolled)
         if not res.get("ok"):
             raise HTTPException(status_code=400, detail=res.get("error", "Cloud binary enroll failed"))
         with state._lock:
@@ -1065,19 +1104,23 @@ def build_oidc_and_cloud_router(orchestrator: CkksHalSsoOrchestrator) -> tuple[A
         x_compress: bool = Header(default=False, alias="X-Ckks-Compress"),
     ) -> Response:
         """Compact binary CKWB v1 blind evaluation endpoint (-25% wire bytes vs Base64 JSON)."""
-        raw_frame = await request.body()
+        raw_frame = await _read_bounded_body(request)
         try:
             ct_now_b64, tag_now_b64, _ = unpack_ckwb_frame(raw_frame)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=f"Malformed CKWB binary probe frame: {exc}") from exc
-        with orchestrator._lock:
-            res = orchestrator.engine.cloud_eval_wire(
-                user_id=x_user_id,
-                circuit_mode=x_circuit_mode,
-                tamper_mode=x_tamper_mode,
-                ct_now_b64=ct_now_b64,
-                tag_now_b64=tag_now_b64,
-            )
+
+        def _eval_wire() -> dict[str, Any]:
+            with orchestrator._lock:
+                return orchestrator.engine.cloud_eval_wire(
+                    user_id=x_user_id,
+                    circuit_mode=x_circuit_mode,
+                    tamper_mode=x_tamper_mode,
+                    ct_now_b64=ct_now_b64,
+                    tag_now_b64=tag_now_b64,
+                )
+
+        res = await asyncio.to_thread(_eval_wire)
         if not res.get("ok"):
             raise HTTPException(status_code=400, detail=res.get("error", "Cloud binary evaluation failed"))
         out_frame = pack_ckwb_frame(res["ct_out_b64"], res["tag_out_b64"], compress=x_compress)

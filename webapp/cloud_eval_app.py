@@ -10,6 +10,7 @@ Run:
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
 from typing import Any, Literal
@@ -18,7 +19,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from sso_protocol import NativeCkksHalEngine, pack_ckwb_frame, unpack_ckwb_frame
+from sso_protocol import MAX_CKWB_FRAME_BYTES, NativeCkksHalEngine, pack_ckwb_frame, unpack_ckwb_frame
 
 app = FastAPI(
     title="CKKS-HAL-SSO · Blind Cloud Evaluator (Zero-Key)",
@@ -33,6 +34,31 @@ _enrolled_meta: dict[str, dict[str, Any]] = {}
 
 
 MAX_WIRE_B64_LEN = 12 * 1024 * 1024
+
+
+async def _read_bounded_body(request: Request, max_bytes: int = MAX_CKWB_FRAME_BYTES) -> bytes:
+    """Read HTTP request body with a hard byte ceiling to prevent unbounded RAM allocation."""
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > max_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"CKWB binary payload exceeds {max_bytes} byte limit",
+                )
+        except ValueError:
+            pass
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"CKWB binary payload exceeds {max_bytes} byte limit",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 class CloudEnrollRequest(BaseModel):
@@ -111,13 +137,17 @@ async def cloud_enroll_bin(
     request: Request,
     x_user_id: str = Header(..., alias="X-Ckks-User-Id", min_length=1, max_length=64),
 ) -> dict[str, Any]:
-    raw_frame = await request.body()
+    raw_frame = await _read_bounded_body(request)
     try:
         ct_b64, tag_b64, stats = unpack_ckwb_frame(raw_frame)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Malformed CKWB binary frame: {exc}") from exc
-    with _lock:
-        res = _engine.cloud_store_enrolled(x_user_id, ct_b64, tag_b64)
+
+    def _store() -> dict[str, Any]:
+        with _lock:
+            return _engine.cloud_store_enrolled(x_user_id, ct_b64, tag_b64)
+
+    res = await asyncio.to_thread(_store)
     if not res.get("ok"):
         raise HTTPException(status_code=400, detail=res.get("error", "Cloud binary enroll failed"))
     with _lock:
@@ -148,19 +178,23 @@ async def cloud_eval_bin(
     ] = Header(default="none", alias="X-Ckks-Tamper"),
     x_compress: bool = Header(default=False, alias="X-Ckks-Compress"),
 ) -> Response:
-    raw_frame = await request.body()
+    raw_frame = await _read_bounded_body(request)
     try:
         ct_now_b64, tag_now_b64, _ = unpack_ckwb_frame(raw_frame)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Malformed CKWB binary probe frame: {exc}") from exc
-    with _lock:
-        res = _engine.cloud_eval_wire(
-            user_id=x_user_id,
-            circuit_mode=x_circuit_mode,
-            tamper_mode=x_tamper_mode,
-            ct_now_b64=ct_now_b64,
-            tag_now_b64=tag_now_b64,
-        )
+
+    def _eval() -> dict[str, Any]:
+        with _lock:
+            return _engine.cloud_eval_wire(
+                user_id=x_user_id,
+                circuit_mode=x_circuit_mode,
+                tamper_mode=x_tamper_mode,
+                ct_now_b64=ct_now_b64,
+                tag_now_b64=tag_now_b64,
+            )
+
+    res = await asyncio.to_thread(_eval)
     if not res.get("ok"):
         raise HTTPException(status_code=400, detail=res.get("error", "Cloud binary evaluation failed"))
     out_frame = pack_ckwb_frame(res["ct_out_b64"], res["tag_out_b64"], compress=x_compress)

@@ -17,6 +17,7 @@ import base64
 import json
 import os
 import platform
+import re
 import secrets
 import shutil
 import subprocess
@@ -30,12 +31,23 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 KEYCHAIN_SERVICE = "org.healthcenter.ckks-hal-sso.workstation-kek"
 DEFAULT_VAULT_DIR = Path.home() / ".ckks_hal_sso"
+_ACCOUNT_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
-def _run_quiet(args: list[str], timeout_s: float = 1.5) -> tuple[int, str]:
+def _sanitize_account(account: str) -> str:
+    """Reject path traversal or shell-special characters in keystore account identifiers."""
+    if not isinstance(account, str) or not _ACCOUNT_RE.fullmatch(account) or account in (".", ".."):
+        raise ValueError(
+            "Invalid keystore account name: must match ^[A-Za-z0-9._-]{1,64}$ without path traversal"
+        )
+    return account
+
+
+def _run_quiet(args: list[str], timeout_s: float = 1.5, input_text: str | None = None) -> tuple[int, str]:
     try:
         proc = subprocess.run(
             args,
+            input=input_text,
             capture_output=True,
             text=True,
             timeout=timeout_s,
@@ -88,10 +100,13 @@ class WorkstationKeyStore:
             os.chmod(self.vault_dir, 0o700)
         except OSError:
             pass
-        self.account = account
+        self.account = _sanitize_account(account)
         self.prefer_os_keychain = prefer_os_keychain
-        self.envelope_path = self.vault_dir / f"{account}.sealed.json"
-        self._fallback_kek_path = self.vault_dir / f"{account}.kek"
+        resolved_vault = self.vault_dir.resolve()
+        self.envelope_path = (resolved_vault / f"{self.account}.sealed.json").resolve()
+        self._fallback_kek_path = (resolved_vault / f"{self.account}.kek").resolve()
+        if self.envelope_path.parent != resolved_vault or self._fallback_kek_path.parent != resolved_vault:
+            raise ValueError("Keystore path escapes vault directory")
         self.capabilities = detect_hardware_security_capabilities()
         self.backend_used = "uninitialized"
 
@@ -109,24 +124,48 @@ class WorkstationKeyStore:
                 )
                 return bytes.fromhex(hex_kek)
             new_kek = secrets.token_bytes(32)
-            rc_add, _ = _run_quiet(
-                [
-                    "security",
-                    "add-generic-password",
-                    "-U",
-                    "-s",
-                    KEYCHAIN_SERVICE,
-                    "-a",
-                    self.account,
-                    "-w",
-                    new_kek.hex(),
-                ]
+            # Pass secret via `security -i` stdin rather than CLI `-w` argv to avoid exposing KEK in `ps`.
+            stdin_cmd = (
+                f"add-generic-password -U -s {KEYCHAIN_SERVICE} "
+                f"-a {self.account} -w {new_kek.hex()}\n"
             )
+            rc_add, _ = _run_quiet(["security", "-i"], input_text=stdin_cmd)
             if rc_add == 0:
                 self.backend_used = (
                     "macos_keychain_with_sep_hw"
                     if self.capabilities["secure_enclave_present"]
                     else "macos_keychain"
+                )
+                return new_kek
+        elif self.prefer_os_keychain and system == "Linux" and self.capabilities["os_keychain_available"]:
+            rc, hex_kek = _run_quiet(
+                ["secret-tool", "lookup", "service", KEYCHAIN_SERVICE, "account", self.account]
+            )
+            if rc == 0 and len(hex_kek) == 64:
+                self.backend_used = (
+                    "linux_secret_service_tpm2_host"
+                    if self.capabilities["tpm2_present"]
+                    else "linux_secret_service"
+                )
+                return bytes.fromhex(hex_kek)
+            new_kek = secrets.token_bytes(32)
+            rc_add, _ = _run_quiet(
+                [
+                    "secret-tool",
+                    "store",
+                    f"--label=CKKS-HAL-SSO Workstation KEK ({self.account})",
+                    "service",
+                    KEYCHAIN_SERVICE,
+                    "account",
+                    self.account,
+                ],
+                input_text=new_kek.hex(),
+            )
+            if rc_add == 0:
+                self.backend_used = (
+                    "linux_secret_service_tpm2_host"
+                    if self.capabilities["tpm2_present"]
+                    else "linux_secret_service"
                 )
                 return new_kek
 

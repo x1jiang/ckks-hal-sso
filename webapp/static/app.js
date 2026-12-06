@@ -900,6 +900,7 @@ async function runCrossAppPrivacyCompare() {
   btn.textContent = "Running both portals...";
   try {
     const uid = $("sel-user").value || "dr.chen";
+    const sigAlg = $("sel-sig-alg") ? $("sel-sig-alg").value : "ES256";
     const resEhr = await postLogin({
       user_id: uid,
       rp_id: "ehr.healthcenter.example",
@@ -907,6 +908,7 @@ async function runCrossAppPrivacyCompare() {
       circuit_mode: "squared_diff",
       tamper_mode: "none",
       threshold: 0.15,
+      signature_alg: sigAlg,
     });
     const resOps = await postLogin({
       user_id: uid,
@@ -914,7 +916,8 @@ async function runCrossAppPrivacyCompare() {
       probe_scenario: "normal_shift",
       circuit_mode: "squared_diff",
       tamper_mode: "none",
-      threshold: 0.15,
+      threshold: 0.20,
+      signature_alg: sigAlg,
     });
     if (seq !== state.runSeq) return;
 

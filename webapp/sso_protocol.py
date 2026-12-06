@@ -204,10 +204,12 @@ def sign_jwt(
     signing_input = f"{h_b64}.{p_b64}".encode("ascii")
 
     if isinstance(private_key, mldsa.MLDSA65PrivateKey):
-        if alg not in ("ML-DSA-65", "none"):
+        if alg != "ML-DSA-65":
             raise ValueError(f"Key/header alg mismatch for ML-DSA-65 key: {alg}")
         raw_sig = private_key.sign(signing_input)
     elif isinstance(private_key, ec.EllipticCurvePrivateKey):
+        if alg != "ES256":
+            raise ValueError(f"Key/header alg mismatch for ES256 key: {alg}")
         der_sig = private_key.sign(signing_input, ec.ECDSA(hashes.SHA256()))
         r, s = decode_dss_signature(der_sig)
         raw_sig = r.to_bytes(32, "big") + s.to_bytes(32, "big")

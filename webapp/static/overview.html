@@ -1200,7 +1200,7 @@
       </div>
       <div class="lattice-card">
         <h4>3. Non-Lattice Integrity &amp; Plain-LWE Crypto-Agility</h4>
-        <p>Preventing forged <code>Risk = 0.00</code> logins does <strong>not</strong> depend on lattice, RSA, or ECC hardness: Hardened HAL <code>CF13</code> (<code>t = 3</code>) gets its 147-bit algebraic forgery bound from finite-field polynomial identity testing and its 128-bit PQ PRF from 256-bit <code>AES-256-CTR</code>/<code>HMAC-SHA256</code> across <code>(c₀, c₁, c₂)</code>. Moreover, because our circuit is only a depth-1 sum over 5 squares, confidentiality uniquely admits an <strong>unstructured plain-LWE tensor-sum fallback</strong> (<code>Σ (cᵢ−bᵢ)⊗(cᵢ−bᵢ)</code>, ~8–16 MB, no relinearization) with the same HAL <code>CF13</code> MAC if structured rings ever erode.</p>
+        <p>Preventing forged <code>Risk = 0.00</code> logins does <strong>not</strong> depend on lattice, RSA, or ECC hardness: Hardened HAL <code>CF13</code> (<code>t = 3</code>) gets its 147-bit algebraic forgery bound from finite-field polynomial identity testing and its 128-bit PQ PRF from 256-bit <code>AES-256-CTR</code>/<code>HMAC-SHA256</code> across <code>(c₀, c₁, c₂)</code>. Moreover, because our circuit is only a depth-1 sum over 5 squares, confidentiality uniquely admits an <strong>unstructured plain-LWE tensor-sum fallback</strong> (<code>Σ (cᵢ−bᵢ)⊗(cᵢ−bᵢ)</code>, 8 to 25 MB, no relinearization) with the same HAL <code>CF13</code> MAC if structured rings ever erode.</p>
       </div>
       <div class="lattice-card">
         <h4>4. Dual-Stack FIPS 204 Outer Tokens &amp; PQ-OPRF Scope</h4>
